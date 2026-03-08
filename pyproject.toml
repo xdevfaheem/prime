@@ -1,0 +1,16 @@
+[project]
+name = "prime"
+version = "0.0.1"
+description = "Prime the PA"
+requires-python = ">=3.14"
+dependencies = [
+    "aiohttp>=3.13.3",
+    "aiortc>=1.14.0",
+    "fastapi[standard-no-fastapi-cloud-cli]>=0.133.1",
+    "litellm>=1.82.0",
+    "loguru>=0.7.3",
+    "numpy>=2.4.2",
+    "pydantic-settings>=2.13.1",
+    "sarvamai>=0.1.25",
+    "sounddevice>=0.5.5",
+]
