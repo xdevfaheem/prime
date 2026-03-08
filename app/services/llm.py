@@ -9,6 +9,7 @@ from app.core.config import settings
 class LLM:
     def __init__(self, transcript_q: asyncio.Queue):
         self.transcript_q = transcript_q
+        self.interrupt_event = asyncio.Event()  # to stop generation on barge-in
 
         SYSTEM_PROMPT = "You are a helpful assistant"
         self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -18,11 +19,11 @@ class LLM:
     async def stream(self):
 
         while self.running:
+            assistant_msg = ""
+            buffer = ""
             try:
                 user_query = await self.transcript_q.get()
-
                 self.messages.append({"role": "user", "content": user_query})
-                assistant_msg = ""
 
                 async for stream in await litellm.acompletion(
                     model=settings.LLM_ID,
@@ -33,14 +34,32 @@ class LLM:
                     stream=True,
                     api_key=settings.LLM_API_KEY,
                 ):
+                    if self.interrupt_event.is_set():
+                        break
+
                     chunk = stream["choices"][0]["delta"]["content"]
+
+                    if not chunk.strip():
+                        continue
+
                     assistant_msg += chunk
-                    # TODO: implement mechanism to only yield on sentence boundary
-                    yield chunk
+                    buffer += chunk
+
+                    # only yeild on sentence boundaries, simple implementation for now
+                    if buffer.endswith((".", "!", "?", "।")):
+                        yield buffer
+                        buffer = ""
 
             except Exception as e:
                 logger.error(f"[LLM]: Error while generating response. {e} ")
                 raise
 
             finally:
-                self.messages.append({"role": "assistant", "content": assistant_msg})
+                if self.interrupt_event.is_set() and assistant_msg:
+                    assistant_msg += "... Interrupted by User."
+
+                if assistant_msg:
+                    self.messages.append(
+                        {"role": "assistant", "content": assistant_msg}
+                    )
+                yield None  # sentinel to flush tts

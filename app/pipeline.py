@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import fractions
 
 import av
 import numpy as np
@@ -16,7 +17,7 @@ class AgentAudioTrack(MediaStreamTrack):
 
     def __init__(self):
         super().__init__()
-        self.track_q = asyncio.Queue()
+        self.track_q = asyncio.Queue(maxsize=50)
 
     async def recv(self):
         return await self.track_q.get()
@@ -25,9 +26,18 @@ class AgentAudioTrack(MediaStreamTrack):
 
         pcm_bytes = base64.b64decode(b64_audio)
         samples = np.frombuffer(pcm_bytes, dtype=np.int16)
+        samples = samples.reshape(1, -1)  # (channel, samples)
+
         frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
         frame.sample_rate = settings.OUTPUT_SAMPLE_RATE
-        await self.track_q.put(frame)
+        frame.pts = None  # let aiortc compute timestamp
+        frame.time_base = fractions.Fraction(1, settings.OUTPUT_SAMPLE_RATE)
+
+        # drop frames, if incase out q might be full coz of webrtc lag, rather than stalling the pipeline
+        try:
+            self.track_q.put_nowait(frame)
+        except asyncio.QueueFull:
+            pass
 
 
 class AgentPipeline:
@@ -35,12 +45,17 @@ class AgentPipeline:
         self.audio_out_track = out_track
 
         # queues
-        self.audio_in_q = asyncio.Queue()
-        self.text_queue = asyncio.Queue()
-        self.response_queue = asyncio.Queue()
+        self.audio_in_q = asyncio.Queue(maxsize=50)
+        self.text_queue = asyncio.Queue(maxsize=35)
+        self.response_queue = asyncio.Queue(maxsize=50)
 
         # barge-in (interruption)
         self.user_speaking = asyncio.Event()
+
+        # services
+        self.stt = STT(self.audio_in_q)
+        self.llm = LLM(self.text_queue)
+        self.tts = TTS(self.response_queue)
 
         self.tasks = []
 
@@ -53,45 +68,72 @@ class AgentPipeline:
         ]
 
     async def stop(self):
+        # stop processing loops
+        self.stt.running = False
+        self.llm.running = False
+        self.tts.running = False
+
+        # flush buffers
+        await self.audio_in_q.put(None)
+        await self.response_queue.put(None)
+
         for t in self.tasks:
             t.cancel()
 
+        # await cancelled task to avoid warnings
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
     async def stt_loop(self):
-        stt_cls = STT(self.audio_in_q)
-        user_query = ""
 
-        async for message in stt_cls.stream():
-            if message.get("type") == "speech_start":
-                self.user_speaking.set()
+        try:
+            user_query = ""
+            async for message in self.stt.stream():
+                if message.get("type") == "speech_start":
+                    # stop both tts playback and llm generation
+                    self.user_speaking.set()
+                    self.llm.interrupt_event.set()
 
-            elif message.get("type") == "speech_end":
-                self.user_speaking.clear()
+                elif message.get("type") == "speech_end":
+                    self.user_speaking.clear()
+                    self.llm.interrupt_event.clear()
 
-            elif message.get("type") == "transcript":
-                transcript = message.get("text")
+                elif message.get("type") == "transcript":
+                    transcript = message.get("text")
 
-                commit_trigger = next(
-                    (s for s in settings.COMMIT_WORDS if transcript.endswith(s)), None
-                )
-                if commit_trigger:
-                    self.text_queue.put(user_query.removesuffix(commit_trigger))
-                    user_query = ""
-                else:
-                    user_query += transcript
+                    commit_trigger = next(
+                        (s for s in settings.COMMIT_WORDS if transcript.endswith(s)),
+                        None,
+                    )
+                    if commit_trigger:
+                        await self.text_queue.put(
+                            user_query.removesuffix(commit_trigger)
+                        )
+                        user_query = ""
+                    else:
+                        user_query += transcript
+
+        except asyncio.CancelledError:
+            raise
 
     async def llm_loop(self):
-        llm_cls = LLM(self.text_queue)
 
-        async for text_chunk in llm_cls.stream():
-            await self.response_queue.put(text_chunk)
+        try:
+            async for text_chunk in self.llm.stream():
+                await self.response_queue.put(text_chunk)
+
+        except asyncio.CancelledError:
+            raise
 
     async def tts_loop(self):
-        tts_cls = TTS(self.response_queue)
 
-        async for audio_chunk in tts_cls.stream():
+        try:
+            async for audio_chunk in self.tts.stream():
+                if self.user_speaking.is_set():
+                    while not self.response_queue.empty():
+                        self.response_queue.get_nowait()
+                    continue
 
-            if self.user_speaking.is_set():
-                # TODO: barge in should append somethign like (... interuptted bey user)
-                break
+                await self.audio_out_track.push(audio_chunk)
 
-            await self.audio_out_track.push(audio_chunk)
+        except asyncio.CancelledError:
+            raise
