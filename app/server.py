@@ -71,7 +71,6 @@ async def signal(req: Request):
         # shutdown pipeline
         @track.on("ended")
         async def track_end():
-            await pipe.audio_in_q.put(None) # triggers flush
             await pipe.stop()
 
     @pc.on("connectionstatechange")

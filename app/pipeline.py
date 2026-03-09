@@ -68,14 +68,17 @@ class AgentPipeline:
         ]
 
     async def stop(self):
-        # stop processing loops
-        self.stt.running = False
-        self.llm.running = False
-        self.tts.running = False
+
+        # first flush then stop loop
 
         # flush buffers
         await self.audio_in_q.put(None)
         await self.response_queue.put(None)
+
+        # stop processing loops
+        self.stt.running = False
+        self.llm.running = False
+        self.tts.running = False
 
         for t in self.tasks:
             t.cancel()
@@ -98,16 +101,17 @@ class AgentPipeline:
                     self.llm.interrupt_event.clear()
 
                 elif message.get("type") == "transcript":
-                    transcript = message.get("text")
+                    transcript = message.get("text", "")
 
                     commit_trigger = next(
                         (s for s in settings.COMMIT_WORDS if transcript.endswith(s)),
                         None,
                     )
+
+                    # if submit word triggered remove suffix, append transcript, push, empty, else just append
                     if commit_trigger:
-                        await self.text_queue.put(
-                            user_query.removesuffix(commit_trigger)
-                        )
+                        user_query += transcript.removesuffix(commit_trigger)
+                        await self.text_queue.put(user_query)
                         user_query = ""
                     else:
                         user_query += transcript
