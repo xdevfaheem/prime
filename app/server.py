@@ -1,21 +1,24 @@
 import asyncio
-import base64
 from contextlib import asynccontextmanager
+from typing import Set
 
-from aiortc import RTCPeerConnection, RTCSessionDescription
+import av
+from aiortc import MediaStreamError, RTCPeerConnection, RTCSessionDescription
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from loguru import logger
 
 from app.core import log
+from app.core.config import settings
 from app.pipeline import AgentAudioTrack, AgentPipeline
 
 # setting up logger
 log.setup()
 
 # active peer connections and tasks
-pcs = set()
-tasks = set()
+pcs: Set[RTCPeerConnection] = set()
+pls: Set[AgentPipeline] = set()
+tasks: Set[asyncio.Task] = set()
 
 
 @asynccontextmanager
@@ -23,14 +26,25 @@ async def lifespan_func(app: FastAPI):
     """Application lifespan manager - handles startup and shutdown."""
 
     logger.info("Starting Up the WebRTC server")
+
     yield
-    logger.info("Shutting Down the WebRTC server")
-    logger.remove()
 
     # close peer connections
-    coros = [pc.close() for pc in pcs]
-    await asyncio.gather(*coros)
+    logger.info("Closing up Peer Connections")
+    pc_coros = [pc.close() for pc in pcs]
+    await asyncio.gather(*pc_coros)
     pcs.clear()
+    logger.info("Peer Connections closed")
+
+    # stop pipelines
+    logger.info("Stopping Pipeline processes")
+    pl_coros = [pl.stop() for pl in pls]
+    await asyncio.gather(*pl_coros)
+    pls.clear()
+    logger.info("Pipeline processes stoppped")
+
+    logger.info("Shutting Down the WebRTC server")
+    logger.remove()
 
 
 app = FastAPI(
@@ -42,7 +56,7 @@ app = FastAPI(
 
 @app.post("/offer", name="Signalling Endpoint")
 async def signal(req: Request):
-    """Receive offer, set it as remoted desc, create and send answer"""
+    """Handle incoming peer offer, create and respond with answer"""
 
     params = await req.json()
     offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
@@ -55,30 +69,53 @@ async def signal(req: Request):
     audio_out_track = AgentAudioTrack()
     pc.addTrack(audio_out_track)
 
-    # init the pipeline
-    pipe = AgentPipeline(audio_out_track)
-    await pipe.start()
+    # pipeline instantiation
+    pl = AgentPipeline(audio_out_track)
+
+    @pc.on("connectionstatechange")
+    async def on_connectionstatechange():
+        logger.info(f"Connection state is {pc.connectionState}.")
+
+        # start pipeline when connection establishes
+        if pc.connectionState == "connected":
+            await pl.start()
+            pls.add(pl)
+
+        if pc.connectionState in ("failed", "closed"):
+            # stop pipiline and connection
+            pls.discard(pl)
+            pcs.discard(pc)
 
     # process incoming audio track from client
     @pc.on("track")
     async def on_track(track):
-        while True:
-            frame = await track.recv()  # av audio frame
-            pcm_chunk = frame.to_ndarray().tobytes()
-            base64_audio = base64.b64encode(pcm_chunk).decode("utf-8")
-            await pipe.audio_in_q.put(base64_audio)
+        logger.debug("Track Received on Server")
 
-        # shutdown pipeline
         @track.on("ended")
-        async def track_end():
-            await pipe.stop()
+        async def on_track_end():
+            logger.info("Track ended. Stopping pipeline...")
+            await pl.stop()
 
-    @pc.on("connectionstatechange")
-    async def on_connectionstatechange():
-        logger.info(f"Connection state is {pc.connectionState}")
-        if pc.connectionState in ("failed", "closed"):
-            await pc.close()
-            pcs.discard(pc)
+        # resample from 48k (1920 (supposed to be 2, 960) frames) to 16k (320 frames) 20ms @ 16kHz
+        resampler = av.AudioResampler(
+            format="s16",
+            layout="mono",
+            rate=settings.SARVAM_STT_SAMPLE_RATE,
+        )
+
+        try:
+            while True:
+                frame = await track.recv()
+                for f in resampler.resample(frame):
+                    pcm = f.to_ndarray()[0]  # (1, 320) -> (320,)
+                    await pl.audio_in_q.put(pcm.tobytes())
+
+        except MediaStreamError:
+            logger.info("Track recv loop ended (client closed track)")
+
+        except Exception as e:
+            logger.exception(f"Unexpected error in track recv loop: {e}")
+            raise
 
     # handle offer (set incoming offer as remote desc)
     await pc.setRemoteDescription(offer)

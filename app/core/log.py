@@ -16,7 +16,7 @@ def setup():
     # Console output
     logger.add(
         sys.stdout,
-        level="INFO",
+        level="DEBUG",
         enqueue=True,
         format="<green>{time:DD-MM-YYYY HH:mm:ss}</green> | "
         "<level>{level: <8}</level> | "

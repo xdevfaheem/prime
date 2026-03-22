@@ -1,16 +1,14 @@
 [project]
 name = "prime"
-version = "0.0.2"
-description = "Prime the PA"
-requires-python = ">=3.14"
+version = "0.1.0"
+description = "Personal Real-time Intelligence with MultiModal Engagement"
+requires-python = ">=3.13"
 dependencies = [
-    "aiohttp>=3.13.3",
     "aiortc>=1.14.0",
-    "fastapi[standard-no-fastapi-cloud-cli]>=0.133.1",
-    "litellm>=1.82.0",
+    "fastapi[standard-no-fastapi-cloud-cli]>=0.135.1",
+    "litellm>=1.82.1",
     "loguru>=0.7.3",
-    "numpy>=2.4.2",
-    "pydantic-settings>=2.13.1",
-    "sarvamai>=0.1.25",
+    "numpy>=2.4.3",
+    "sarvamai>=0.1.26",
     "sounddevice>=0.5.5",
 ]
