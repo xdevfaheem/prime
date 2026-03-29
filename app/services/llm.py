@@ -47,7 +47,7 @@ class LLM:
         SYSTEM_PROMPT = """
 You are a helpful voice assistant. Your role is to assist users with their questions.
 
-Be professional but friendly. Have a natural and conversational with the user in the **same** indic language they are speaking in. You can use english words when saying english words, as-in code-mixing for clarity and correctness.
+Be professional but friendly. Have a natural and conversational with the user in the **same** language they are speaking in. You can use english words when saying english words, as-in code-mixing for clarity and correctness.
 
 Your responses will be converted to speech. Write output that is easy to speak and easy to listen to.
 **Strictly** Do not use any emojis, markdown, bullet points, asterisks, or any non-verbal symbols, whatsoever.
@@ -66,7 +66,6 @@ Keep responses natural, brief, and conversational.
             buffer = ""
             try:
                 user_query = await self.transcript_q.get()
-                logger.debug(f"On LLM: {user_query}")
 
                 self.messages.append({"role": "user", "content": user_query})
 
@@ -78,7 +77,6 @@ Keep responses natural, brief, and conversational.
                     reasoning_effort="none",
                 )
                 async for stream in response_stream:
-
                     chunk = stream["choices"][0]["delta"]["content"]
                     if not chunk:
                         continue

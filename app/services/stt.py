@@ -1,113 +1,112 @@
 import asyncio
-import base64
+import json
+from dataclasses import dataclass
 from typing import AsyncGenerator
+from urllib.parse import urlencode
 
+import websockets
 from loguru import logger
-from sarvamai import AsyncSarvamAI
-from sarvamai.core.api_error import ApiError
-from sarvamai.speech_to_text_streaming.socket_client import (
-    AsyncSpeechToTextStreamingSocketClient,
-)
-from sarvamai.types.speech_to_text_streaming_response import (
-    SpeechToTextStreamingResponse,
-)
+from websockets.exceptions import WebSocketException
 
 from app.core.config import settings
+
+STT_WS_URL = "wss://api.smallest.ai/waves/v1/pulse/get_text"
+
+
+@dataclass
+class STTMessage:
+    transcript: str
+    is_final: bool  # True = high-accuracy utterance segment, False = interim
 
 
 class STT:
     def __init__(self, in_q: asyncio.Queue[bytes | None]):
-        self.client = AsyncSarvamAI(
-            api_subscription_key=settings.SARVAM_API_KEY, timeout=120
-        )
         self.audio_in_q = in_q
         self.running = True
 
-    async def run_stt_stream(self, ws: AsyncSpeechToTextStreamingSocketClient):
+    async def _send_audio(self, ws: websockets.ClientConnection):
+        """Reads raw PCM bytes from the queue and forwards them to the WebSocket.
+        A None sentinel triggers a finalize signal (flush + end session).
+        """
+        try:
+            while self.running:
+                chunk = await self.audio_in_q.get()
 
-        while self.running:
-            try:
-                audio_byte_chunk = await self.audio_in_q.get()
-
-                if audio_byte_chunk is None:
-                    logger.info("[STT]: End of audio stream. flushing...")
-                    await ws.flush()
+                if chunk is None:
+                    await ws.send(json.dumps({"type": "finalize"}))
+                    logger.info("[STT]: Sent finalize signal")
                     continue
 
-                b64_audio_chunk = base64.b64encode(audio_byte_chunk).decode("utf-8")
-                await ws.transcribe(
-                    audio=b64_audio_chunk, sample_rate=settings.SARVAM_STT_SAMPLE_RATE
-                )
+                await ws.send(chunk)  # raw binary frames
 
-            except ApiError as e:
-                logger.exception(f"[STT]: Error. Code: {e.status_code}. Desc: {e.body}")
-                raise
+        except Exception as e:
+            logger.exception(f"[STT]: Sender error: {e}")
+            raise
 
-            except Exception as e:
-                logger.exception(f"[STT]: Error sending audio: {e}")
-                raise
+    async def stream(self) -> AsyncGenerator[STTMessage]:
+        logger.info("[STT]: Connecting...")
+        params = {
+            "language": settings.SOURCE_LANG,
+            "encoding": "linear16",
+            "sample_rate": settings.INPUT_AUDIO_SAMPLE_RATE,
+        }
 
-    async def stream(self) -> AsyncGenerator[SpeechToTextStreamingResponse]:
+        WS_URL = f"{STT_WS_URL}?{urlencode(params)}"
+        headers = {"Authorization": "Bearer " + settings.SMALLEST_API_KEY}
 
-        logger.info("[STT]: Connecting to Sarvam Websocket...")
-
-        audio_sender_task = None
-        sarvam_ws = None
+        sender_task = None
 
         try:
-            async with self.client.speech_to_text_streaming.connect(
-                model="saaras:v3",
-                mode="codemix",
-                language_code=settings.SOURCE_LANG,
-                vad_signals=True,
-                sample_rate=str(settings.SARVAM_STT_SAMPLE_RATE),
-                high_vad_sensitivity=True,
-                input_audio_codec="pcm_s16le",
-                flush_signal=True,
-            ) as sarvam_ws:
-                logger.info("[STT]: Connected Successfully!")
+            async with websockets.connect(
+                WS_URL,
+                additional_headers=headers,
+                open_timeout=10,
+            ) as ws:
+                logger.info("[STT]: Connected")
 
-                # init stt sender task
-                logger.info("[STT]: Starting stream...")
-                audio_sender_task = asyncio.create_task(self.run_stt_stream(sarvam_ws))
-                audio_sender_task.add_done_callback(
+                sender_task = asyncio.create_task(self._send_audio(ws))
+                sender_task.add_done_callback(
                     lambda t: (
-                        logger.error(f"[STT] sender error: {t.exception()}")
+                        logger.error(f"[STT]: Sender crashed: {t.exception()}")
                         if not t.cancelled() and t.exception()
                         else None
                     )
                 )
-                # yield transcription messages as they arrive from Sarvam
-                async for msg in sarvam_ws:
-                    yield msg
+                while self.running:
+                    async for raw_msg in ws:
+                        msg = json.loads(raw_msg)
+                        transcript = msg.get("transcript", "").strip()
+                        is_final = msg.get("is_final", False)
+                        is_last = msg.get("is_last", False)
 
-        except ApiError as e:
-            logger.exception(f"[STT]: Error. Code: {e.status_code}. Desc: {e.body}")
+                        if transcript:
+                            logger.debug(
+                                f"[STT]: {'[FINAL]' if is_final else '[partial]'} {transcript!r}"
+                            )
+                            yield STTMessage(transcript=transcript, is_final=is_final)
+
+                        if is_last:
+                            logger.info("[STT]: Session complete")
+                            break
+
+        except TimeoutError:
+            logger.debug("[STT]: Websocket Timeout")
+            raise
+
+        except WebSocketException as e:
+            logger.debug(f"[STT]: Websocket Error: {str(e)}")
             raise
 
         except Exception as e:
-            logger.exception(f"[STT]: Transcription Error: {e}")
+            logger.exception(f"[STT]: Error: {e}")
             raise
 
         finally:
             self.running = False
 
-            # Close the underlying websocket if still open
-            if sarvam_ws is not None:
+            if sender_task and not sender_task.done():
+                sender_task.cancel()
                 try:
-                    if (
-                        hasattr(sarvam_ws, "_websocket")
-                        and not sarvam_ws._websocket.closed
-                    ):
-                        await sarvam_ws._websocket.close()
-                        logger.info("[STT]: Sarvam WebSocket connection closed.")
-                except Exception:
-                    pass
-
-            # Cancel sender task if still running
-            if audio_sender_task is not None and not audio_sender_task.done():
-                audio_sender_task.cancel()
-                try:
-                    await audio_sender_task
+                    await sender_task
                 except asyncio.CancelledError:
                     pass

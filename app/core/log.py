@@ -19,7 +19,7 @@ def setup():
         level="DEBUG",
         enqueue=True,
         format="<green>{time:DD-MM-YYYY HH:mm:ss}</green> | "
-        "<level>{level: <8}</level> | "
+        "<level>{level}</level> | "
         "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> "
         "- <level>{message}</level>",
     )

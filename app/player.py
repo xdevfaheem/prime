@@ -1,47 +1,61 @@
 import queue
+import threading
 
-import sounddevice as sd
+import pyaudio
 from loguru import logger
-import numpy as np
+
 from app.core.config import settings
+
+PYAUDIO_FORMAT = pyaudio.paInt16
 
 
 class SpeakerPlayer:
-    """Plays raw int16 PCM chunks from TTS via a RT-safe SimpleQueue."""
+    """Plays raw int16 PCM chunks from TTS via a thread-safe queue."""
 
     def __init__(self, q: queue.Queue):
         self._q = q
+        self._pa = pyaudio.PyAudio()
+        self._stream = None
+        self._thread = None
+        self._running = False
 
-        def _cb(outdata, frames, time_info, status):
-            if status:
-                logger.debug(f"[Speaker]: Status - {status}")
-            try:
-                chunk = self._q.get_nowait()
-                logger.info(f"[Speaker]: {len(chunk)}, Frames{frames}")
-                if len(chunk) != frames:
-                    outdata.fill(0)
-                else:
-                    outdata[:] = chunk
-            except queue.Empty:
-                outdata.fill(0)
-
-        self._stream = sd.OutputStream(
-            samplerate=settings.OUTPUT_AUDIO_SAMPLE_RATE,
+    def _play_thread(self):
+        self._stream = self._pa.open(
+            format=PYAUDIO_FORMAT,
             channels=1,
-            dtype=np.int16,
-            blocksize=settings.OUTPUT_AUDIO_BLOCK_SIZE,
-            callback=_cb,
+            rate=settings.OUTPUT_AUDIO_SAMPLE_RATE,
+            output=True,
         )
-        
-    def play(self, chunk: np.ndarray):
-        self._stream.write(chunk)
+        logger.info("[Speaker]: Stream opened")
+
+        while self._running:
+            try:
+                chunk = self._q.get(timeout=0.1)
+                if chunk is None:
+                    continue
+                self._stream.write(chunk)
+
+            except queue.Empty:
+                continue
+
+            except Exception as e:
+                logger.error(f"[Speaker]: Write error: {e}")
+                break
+
+        self._stream.stop_stream()
+        self._stream.close()
 
     def start(self):
-        self._stream.start()
+        self._running = True
+        self._thread = threading.Thread(
+            target=self._play_thread, daemon=True, name="speaker-player"
+        )
+        self._thread.start()
         logger.info("[Speaker]: Started")
 
     def stop(self):
-        if self._stream.active:
-            self._stream.stop()
-        self._stream.close()
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=2)
+        self._pa.terminate()
         logger.info("[Speaker]: Stopped")

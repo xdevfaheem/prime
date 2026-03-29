@@ -1,10 +1,12 @@
 import asyncio
+import threading
 
-import numpy as np
-import sounddevice as sd
+import pyaudio
 from loguru import logger
 
 from app.core.config import settings
+
+PYAUDIO_FORMAT = pyaudio.paInt16
 
 
 class MicrophoneRecorder:
@@ -12,35 +14,55 @@ class MicrophoneRecorder:
 
     def __init__(self, q: asyncio.Queue):
         self._q = q
-        self._loop = asyncio.get_event_loop()
+        self._loop: asyncio.AbstractEventLoop | None = None  # set at start()
+        self._pa = pyaudio.PyAudio()
+        self._stream = None
+        self._thread = None
+        self._running = False
 
-        def _cb(indata, frames, time_info, status):
-            if status:
-                logger.debug(f"[Mic]: {status}")
-            self._loop.call_soon_threadsafe(self._push, indata.copy())
-
-        self._stream = sd.InputStream(
-            samplerate=settings.INPUT_AUDIO_SAMPLE_RATE,
+    def _record_thread(self):
+        self._stream = self._pa.open(
+            format=PYAUDIO_FORMAT,
             channels=1,
-            dtype=np.int16,
-            blocksize=2048,
-            callback=_cb,
+            rate=settings.INPUT_AUDIO_SAMPLE_RATE,
+            input=True,
+            frames_per_buffer=settings.INPUT_AUDIO_BLOCK_SIZE,
         )
+        logger.info("[Mic]: Stream opened")
 
-    def _push(self, data: np.ndarray):
+        while self._running:
+            try:
+                data = self._stream.read(
+                    settings.INPUT_AUDIO_BLOCK_SIZE,
+                    exception_on_overflow=False,  # drop frames silently on overflow
+                )
+                self._loop.call_soon_threadsafe(self._push, data)
+            except Exception as e:
+                logger.error(f"[Mic]: Read error: {e}")
+                break
+
+        self._stream.stop_stream()
+        self._stream.close()
+
+    def _push(self, data: bytes):
         try:
-            # audio array is already is mono channeled, np.int16 dtyped, correct sample rate, already perfect - 16-bit pcm
-            audio_bytes = data.tobytes()
-            self._q.put_nowait(audio_bytes)
+            self._q.put_nowait(data)
         except asyncio.QueueFull:
             logger.warning("[Mic]: Queue overflow — dropping frame")
 
     def start(self):
-        self._stream.start()
+        # Must be called from within the running coroutine so the loop is live
+        self._loop = asyncio.get_running_loop()
+        self._running = True
+        self._thread = threading.Thread(
+            target=self._record_thread, daemon=True, name="mic-recorder"
+        )
+        self._thread.start()
         logger.info("[Mic]: Started")
 
     def stop(self):
-        if self._stream.active:
-            self._stream.stop()
-        self._stream.close()
+        self._running = False
+        if self._thread:
+            self._thread.join(timeout=2)
+        self._pa.terminate()
         logger.info("[Mic]: Stopped")

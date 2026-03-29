@@ -15,22 +15,25 @@ class AppSettings(BaseSettings):
     LLM_ID: str
     LLM_API_KEY: str
 
-    WEBRTC_SAMPLE_RATE: int = 48000
-    WEBRTC_FRAME_DURATION: float = 0.02
+    INPUT_AUDIO_SAMPLE_RATE: int = 16000
+    INPUT_AUDIO_FRAME_DURATION_MS: int = 20
 
-    @property
     @computed_field()
-    def WEBRTC_BLOCK_SIZE(self) -> int:
-        return int(self.WEBRTC_FRAME_DURATION * self.WEBRTC_SAMPLE_RATE)
+    def INPUT_AUDIO_BLOCK_SIZE(self) -> int:
+        return int(
+            self.INPUT_AUDIO_SAMPLE_RATE * self.INPUT_AUDIO_FRAME_DURATION_MS / 1000
+        )
 
-    SARVAM_API_KEY: str
-    SOURCE_LANG: str = "en-IN"
-    TARGET_LANG: str = "en-IN"
+    OUTPUT_AUDIO_SAMPLE_RATE: int = 16000
 
-    SARVAM_STT_SAMPLE_RATE: int = 16000
-    SARVAM_TTS_SAMPLE_RATE: int = 24000  # sarvam's max, either way it would be converted to 48 by webrtc internally
+    SMALLEST_API_KEY: str
 
-    COMMIT_WORDS: list[str] = ["over.", "go."]
+    SOURCE_LANG: str = "en"
+    TARGET_LANG: str = "en"
+
+    TTS_VOICE_ID: str
+
+    COMMIT_WORDS: list[str] = ["go", "over.", "go."]
     LOG_DIR: str = "logs"
 
     @model_validator(mode="after")
