@@ -2,7 +2,6 @@ import asyncio
 import re
 
 import litellm
-from loguru import logger
 
 from app.core.config import settings
 
@@ -35,15 +34,12 @@ def _should_yield(buffer: str) -> bool:
         return True
     if len(stripped) >= _SOFT_MIN_CHARS and _SOFT_BOUNDARY.search(stripped):
         return True
-    if len(stripped) >= _MAX_BUFFER_CHARS:
-        return True
-    return False
+    return len(stripped) >= _MAX_BUFFER_CHARS
 
 
 class LLM:
     def __init__(self, transcript_q: asyncio.Queue[str]):
         self.transcript_q = transcript_q
-
         SYSTEM_PROMPT = """
 You are a helpful voice assistant. Your role is to assist users with their questions.
 
@@ -60,60 +56,39 @@ Keep responses natural, brief, and conversational.
         self.running = True
 
     async def stream(self):
-
         while self.running:
             assistant_msg = ""
             buffer = ""
-            try:
-                user_query = await self.transcript_q.get()
 
-                self.messages.append({"role": "user", "content": user_query})
+            user_query = await self.transcript_q.get()
+            self.messages.append({"role": "user", "content": user_query})
 
-                response_stream = await litellm.acompletion(
-                    model=settings.LLM_ID,
-                    messages=self.messages,
-                    stream=True,
-                    api_key=settings.LLM_API_KEY,
-                    reasoning_effort="none",
+            response_stream = await litellm.acompletion(
+                model=settings.LLM_ID,
+                messages=self.messages,
+                stream=True,
+                api_key=settings.LLM_API_KEY,
+                reasoning_effort="none",
+            )
+
+            async for stream in response_stream:
+                chunk = stream["choices"][0]["delta"]["content"]
+                if not chunk:
+                    continue
+
+                assistant_msg += chunk
+                buffer += chunk
+
+                if _should_yield(buffer):
+                    yield buffer.strip()
+                    buffer = ""
+
+            if buffer.strip() and _is_speakable(buffer):
+                yield buffer.strip()
+
+            yield None  # sentinel to flush tts
+
+            if assistant_msg:
+                self.messages.append(
+                    {"role": "assistant", "content": assistant_msg.strip()}
                 )
-                async for stream in response_stream:
-                    chunk = stream["choices"][0]["delta"]["content"]
-                    if not chunk:
-                        continue
-
-                    assistant_msg += chunk
-                    buffer += chunk
-
-                    if _should_yield(buffer):
-                        text = buffer.strip()
-                        buffer = ""
-                        yield text
-                        # if _is_speakable(text.strip()):
-                        #     yield text
-                        # else:
-                        #     logger.debug(
-                        #         f"[LLM]: Skipping non-speakable chunk: {text!r}"
-                        #     )
-
-                if buffer.strip():
-                    text = buffer.strip()
-                    if _is_speakable(text):
-                        yield text
-                    else:
-                        logger.debug(f"[LLM]: Skipping non-speakable tail: {text!r}")
-
-                yield None  # sentinel to flush tts
-
-            except Exception as e:
-                logger.error(f"[LLM]: Error while generating response. {e} ")
-                raise
-
-            finally:
-                # if self.interrupt_event.is_set() and assistant_msg:
-                #     logger.debug("[LLM]: Interruption occured")
-                #     assistant_msg += "... Interrupted by User."
-
-                if assistant_msg:
-                    self.messages.append(
-                        {"role": "assistant", "content": assistant_msg.strip()}
-                    )

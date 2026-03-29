@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 
 from loguru import logger
 
@@ -17,8 +18,14 @@ def _make_task_guard(name: str):
     def _cb(task: asyncio.Task):
         if task.cancelled():
             return
-        exc = task.exception()
-        if exc is not None:
+        if (exc := task.exception()) is not None:
             logger.error(f"[Pipeline] Task '{name}' died: {exc!r}")
 
     return _cb
+
+
+async def cancel_task(task: asyncio.Task | None):
+    if task and not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

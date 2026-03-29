@@ -12,39 +12,32 @@ from app.utils import _find_commit_trigger, _make_task_guard
 
 class AgentPipeline:
     def __init__(self, in_q: asyncio.Queue, out_q: queue.Queue):
-
-        # queues
         self.audio_in_q = in_q
         self.audio_out_q = out_q
 
         self.text_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=50)
         self.response_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=100)
 
-        # barge-in
         self.user_speaking = asyncio.Event()
 
-        # services
         self.stt = STT(self.audio_in_q)
         self.llm = LLM(self.text_queue)
         self.tts = TTS(self.response_queue)
 
-        self.tasks = []
+        self.tasks: list[asyncio.Task] = []
 
     async def start(self):
         logger.info("[Pipeline]: Starting")
 
-        specs = [
+        for name, coro in [
             ("stt_loop", self.stt_loop()),
             ("llm_loop", self.llm_loop()),
             ("tts_loop", self.tts_loop()),
-        ]
-
-        for name, coro in specs:
+        ]:
             t = asyncio.create_task(coro, name=name)
             t.add_done_callback(_make_task_guard(name))
             self.tasks.append(t)
 
-        # keep running until all tasks finish (or are cancelled on stop())
         await asyncio.gather(*self.tasks, return_exceptions=True)
 
     async def stop(self):
@@ -52,7 +45,6 @@ class AgentPipeline:
             return
 
         logger.info("[Pipeline]: Stopping")
-
         self.stt.running = False
         self.llm.running = False
         self.tts.running = False
@@ -60,60 +52,38 @@ class AgentPipeline:
         for t in self.tasks:
             t.cancel()
 
-        # await cancelled task to avoid warnings
-        await asyncio.gather(*self.tasks)
+        # keep running until all tasks finish (or are cancelled on stop())
+        await asyncio.gather(*self.tasks, return_exceptions=True)
         self.tasks = []
 
     async def stt_loop(self):
-        try:
-            user_query = ""
-            async for msg in self.stt.stream():
-                if not msg.is_final:
-                    self.user_speaking.set()  # any activity → speaking
-                    continue
-
-                transcript = msg.transcript
-                if not transcript:
-                    continue
-
-                logger.info(f"[STT]: {transcript}")
+        user_query = ""
+        async for msg in self.stt.stream():
+            if not msg.is_final:
                 self.user_speaking.set()
+                continue
 
-                commit_trigger = _find_commit_trigger(transcript, settings.COMMIT_WORDS)
-                if commit_trigger:
-                    clean = transcript[: len(transcript) - len(commit_trigger)].strip()
-                    if clean:
-                        user_query += " " + clean
-                    final_query = user_query.strip()
-                    if final_query:
-                        await self.text_queue.put(final_query)
-                        logger.info(f"[STT]: Committed: {final_query!r}")
-                    user_query = ""
-                    self.user_speaking.clear()
-                else:
-                    user_query += " " + transcript
+            logger.info(f"[STT]: {msg.transcript}")
+            self.user_speaking.set()
 
-        except Exception as e:
-            logger.exception(f"[STT Loop]: Unexpected Error. {e}")
-            raise
+            commit_trigger = _find_commit_trigger(msg.transcript, settings.COMMIT_WORDS)
+            if commit_trigger:
+                clean = msg.transcript[: len(msg.transcript) - len(commit_trigger)].strip()
+                if clean:
+                    user_query += " " + clean
+                if final_query := user_query.strip():
+                    await self.text_queue.put(final_query)
+                    logger.info(f"[STT]: Committed: {final_query!r}")
+                user_query = ""
+                self.user_speaking.clear()
+            else:
+                user_query += " " + msg.transcript
 
     async def llm_loop(self):
-
-        try:
-            async for text_chunk in self.llm.stream():
-                await self.response_queue.put(text_chunk)
-                logger.info(f"[LLM]: {text_chunk}")
-
-        except Exception as e:
-            logger.exception(f"[LLM Loop]: Unexpected Error. {e}")
-            raise
+        async for text_chunk in self.llm.stream():
+            await self.response_queue.put(text_chunk)
+            logger.info(f"[LLM]: {text_chunk}")
 
     async def tts_loop(self):
-
-        try:
-            async for pcm_bytes in self.tts.stream():
-                self.audio_out_q.put_nowait(pcm_bytes)
-
-        except Exception as e:
-            logger.exception(f"[TTS Loop]: Unexpected Error. {e}")
-            raise
+        async for pcm_bytes in self.tts.stream():
+            self.audio_out_q.put_nowait(pcm_bytes)
