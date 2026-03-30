@@ -14,7 +14,7 @@ log.setup()
 async def run():
 
     recorder_q = asyncio.Queue(maxsize=400)
-    player_q = queue.Queue(maxsize=600)
+    player_q = asyncio.Queue(maxsize=3)
 
     mic = MicrophoneRecorder(recorder_q)
     speaker = SpeakerPlayer(player_q)

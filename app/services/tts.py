@@ -9,8 +9,10 @@ from loguru import logger
 from app.core.config import settings
 from app.utils import cancel_task
 
+# https://waves-docs.smallest.ai/v4.0.0/content/api-references/websocket#timeout-behavior
+TIMEOUT = 60
 TTS_MODEL = "lightning-v3.1"
-TTS_URL = f"wss://api.smallest.ai/waves/v1/{TTS_MODEL}/get_speech/stream"
+TTS_URL = f"wss://api.smallest.ai/waves/v1/{TTS_MODEL}/get_speech/stream?timeout={TIMEOUT}"
 
 
 # https://waves-docs.smallest.ai/v4.0.0/content/api-references/lightning-v3.1-ws
@@ -29,7 +31,7 @@ class TTS:
                         "voice_id": settings.TTS_VOICE_ID,
                         "sample_rate": settings.OUTPUT_AUDIO_SAMPLE_RATE,
                         "output_format": "pcm",
-                        "speed": 1.1,
+                        "speed": 1.2,
                         **({"flush": True} if chunk is None else {}),
                     }
                 )
@@ -47,8 +49,6 @@ class TTS:
                 TTS_URL,
                 additional_headers=headers,
                 open_timeout=10,
-                ping_interval=10,
-                ping_timeout=5,
             ) as ws:
                 logger.info("[TTS]: Connected")
                 sender_task = asyncio.create_task(self._send_text(ws))
@@ -62,7 +62,8 @@ class TTS:
                             f"[TTS]: {data.get('error', {}).get('message', data)}"
                         )
                     if status == "complete":
-                        continue
+                        # triggers end-of-reponse (state-switching responding -> listening)
+                        yield None
                     if status == "chunk":
                         yield base64.b64decode(data["data"]["audio"])
 

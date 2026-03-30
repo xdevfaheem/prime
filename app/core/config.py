@@ -33,7 +33,10 @@ class AppSettings(BaseSettings):
 
     TTS_VOICE_ID: str
 
-    COMMIT_WORDS: list[str] = ["go", "over.", "go."]
+    WAKE_WORDS: str
+    COMMIT_WORDS: list[str]
+    STOP_WORDS: list[str]
+
     LOG_DIR: str = "logs"
 
     @model_validator(mode="after")

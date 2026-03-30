@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 
 from loguru import logger
+from app.core.config import settings
 
 
 def _find_commit_trigger(transcript: str, commit_words: list[str]) -> str | None:
@@ -29,3 +30,16 @@ async def cancel_task(task: asyncio.Task | None):
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+def _contains_wake_word(transcript: str) -> bool:
+    matched = settings.WAKE_WORDS in transcript.lower() #any(w.lower() in lower for w in settings.WAKE_WORDS)
+    if matched:
+        logger.info(f"[Pipeline]: Wake word detected in {transcript!r}")
+    return matched
+
+def _contains_stop_words(transcript: str) -> bool:
+    lower = transcript.lower()
+    matched = any(w.lower() in lower for w in settings.STOP_WORDS)
+    if matched:
+        logger.info(f"[Pipeline]: Stop word detected in {transcript!r}")
+    return matched

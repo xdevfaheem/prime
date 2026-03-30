@@ -1,6 +1,5 @@
 import asyncio
 import json
-from dataclasses import dataclass
 from typing import AsyncGenerator
 from urllib.parse import urlencode
 
@@ -13,12 +12,6 @@ from app.utils import cancel_task
 STT_WS_URL = "wss://api.smallest.ai/waves/v1/pulse/get_text"
 
 
-@dataclass
-class STTMessage:
-    transcript: str
-    is_final: bool  # True = high-accuracy utterance segment, False = interim
-
-
 class STT:
     def __init__(self, in_q: asyncio.Queue[bytes | None]):
         self.audio_in_q = in_q
@@ -26,14 +19,16 @@ class STT:
 
     async def _send_audio(self, ws: websockets.ClientConnection):
         while self.running:
-            chunk = await self.audio_in_q.get()
-            if chunk is None:
-                await ws.send(json.dumps({"type": "finalize"}))
-                logger.info("[STT]: Sent finalize signal")
-                continue
-            await ws.send(chunk)
+            while not self.audio_in_q.empty():
+                chunk = self.audio_in_q.get_nowait()
+                if chunk is None:
+                    await ws.send(json.dumps({"type": "finalize"}))
+                    logger.info("[STT]: Sent finalize signal")
+                    continue
+                await ws.send(chunk)
+            await asyncio.sleep(0.05)
 
-    async def stream(self) -> AsyncGenerator[STTMessage]:
+    async def stream(self) -> AsyncGenerator[dict[str, str]]:
         logger.info("[STT]: Connecting...")
         params = {
             "language": settings.SOURCE_LANG,
@@ -54,18 +49,7 @@ class STT:
 
                 async for raw_msg in ws:
                     msg = json.loads(raw_msg)
-                    transcript = msg.get("transcript", "").strip()
-                    is_final = msg.get("is_final", False)
-
-                    if transcript:
-                        logger.debug(
-                            f"[STT]: {'[FINAL]' if is_final else '[partial]'} {transcript!r}"
-                        )
-                        yield STTMessage(transcript=transcript, is_final=is_final)
-
-                    if msg.get("is_last"):
-                        logger.info("[STT]: Session complete")
-                        break
+                    yield msg
 
         finally:
             self.running = False

@@ -1,7 +1,9 @@
 import asyncio
 import re
+from typing import AsyncGenerator
 
 import litellm
+from loguru import logger
 
 from app.core.config import settings
 
@@ -38,8 +40,10 @@ def _should_yield(buffer: str) -> bool:
 
 
 class LLM:
-    def __init__(self, transcript_q: asyncio.Queue[str]):
+    def __init__(self, transcript_q: asyncio.Queue[str], barge_in: asyncio.Event):
         self.transcript_q = transcript_q
+        self.barge_in = barge_in
+
         SYSTEM_PROMPT = """
 You are a helpful voice assistant. Your role is to assist users with their questions.
 
@@ -55,7 +59,7 @@ Keep responses natural, brief, and conversational.
 
         self.running = True
 
-    async def stream(self):
+    async def stream(self) -> AsyncGenerator[str]:
         while self.running:
             assistant_msg = ""
             buffer = ""
@@ -72,6 +76,11 @@ Keep responses natural, brief, and conversational.
             )
 
             async for stream in response_stream:
+                # Stop generation if user interrupted
+                if self.barge_in.is_set():
+                    logger.info("[LLM]: Interrupted — stopping generation")
+                    break
+
                 chunk = stream["choices"][0]["delta"]["content"]
                 if not chunk:
                     continue
@@ -83,12 +92,16 @@ Keep responses natural, brief, and conversational.
                     yield buffer.strip()
                     buffer = ""
 
-            if buffer.strip() and _is_speakable(buffer):
+            # Yield any remaining buffer unless we were interrupted
+            if buffer.strip() and _is_speakable(buffer) and not self.barge_in.is_set():
                 yield buffer.strip()
 
-            yield None  # sentinel to flush tts
+            if not self.barge_in.is_set():
+                yield None  # sentinel to flush TTS
 
+            # Always save whatever was generated to maintain conversation context
             if assistant_msg:
+                suffix = "... [Interrupted by user]" if self.barge_in.is_set() else ""
                 self.messages.append(
-                    {"role": "assistant", "content": assistant_msg.strip()}
+                    {"role": "assistant", "content": assistant_msg.strip() + suffix}
                 )
