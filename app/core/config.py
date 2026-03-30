@@ -37,6 +37,8 @@ class AppSettings(BaseSettings):
     COMMIT_WORDS: list[str]
     STOP_WORDS: list[str]
 
+    SILENCE_TIMEOUT: float
+
     LOG_DIR: str = "logs"
 
     @model_validator(mode="after")

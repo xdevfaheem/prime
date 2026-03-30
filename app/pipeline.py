@@ -31,7 +31,6 @@ class AgentPipeline:
 
         # Set by STT when user speaks mid-response; cleared when new query is committed.
         self.user_speaking = asyncio.Event()
-
         self.state = AgentState.IDLE
 
         self.stt = STT(self.audio_in_q)
@@ -39,6 +38,7 @@ class AgentPipeline:
         self.tts = TTS(self.response_queue)
 
         self.tasks: list[asyncio.Task] = []
+        self._silence_timer: asyncio.TimerHandle | None = None
 
     async def start(self):
         logger.info("[Pipeline]: Starting")
@@ -48,6 +48,7 @@ class AgentPipeline:
             ("llm_loop", self.llm_loop()),
             ("tts_loop", self.tts_loop()),
         ]:
+
             t = asyncio.create_task(coro, name=name)
             t.add_done_callback(_make_task_guard(name))
             self.tasks.append(t)
@@ -59,6 +60,7 @@ class AgentPipeline:
             return
 
         logger.info("[Pipeline]: Stopping")
+
         self.stt.running = False
         self.llm.running = False
         self.tts.running = False
@@ -74,80 +76,85 @@ class AgentPipeline:
         self.state = new_state
 
     def _flush_queues(self):
-        """Drain stale LLM chunks and buffered audio so interruption is immediate."""
+        for q in (self.text_queue, self.response_queue, self.audio_out_q):
+            while not q.empty():
+                q.get_nowait()
 
-        # llm q
-        while not self.text_queue.empty():
-            self.text_queue.get_nowait()
+    def _reset_silence_timer(self):
+        loop = asyncio.get_running_loop()
+        if self._silence_timer:
+            self._silence_timer.cancel()
+        self._silence_timer = loop.call_later(
+            settings.SILENCE_TIMEOUT, self._on_silence_timeout
+        )
 
-        # tts q
-        while not self.response_queue.empty():
-            self.response_queue.get_nowait()
+    def _cancel_silence_timer(self):
+        if self._silence_timer:
+            self._silence_timer.cancel()
+            self._silence_timer = None
 
-        # speaker q
-        while not self.audio_out_q.empty():
-            self.audio_out_q.get_nowait()
+    def _on_silence_timeout(self):
+        logger.info("[Pipeline]: Silence timeout")
+        self.response_queue.put_nowait("Going to sleep.")
+        self._cancel_silence_timer()
+        self._transition(AgentState.IDLE)
+
+
+    async def _on_idle(self, transcript: str):
+        if _contains_wake_word(transcript):
+            await self.response_queue.put("Waking up, listening.")
+            self._transition(AgentState.LISTENING)
+            self._reset_silence_timer()
+
+    def _on_responding(self, is_final: bool):
+        if not is_final:
+            logger.info("[STT]: Barge-in detected")
+            self.user_speaking.set()
+            self._flush_queues()
+            self._cancel_silence_timer()
+            self._transition(AgentState.LISTENING)
+
+    async def _on_listening(self, transcript: str):
+        self._reset_silence_timer()
+
+        if _contains_stop_words(transcript):
+            await self.response_queue.put("Going to sleep.")
+            self._cancel_silence_timer()
+            self._transition(AgentState.IDLE)
+            return
+
+        commit_trigger = _find_commit_trigger(transcript, settings.COMMIT_WORDS)
+        if commit_trigger:
+            query = transcript.rsplit(commit_trigger, 1)[0].strip()
+            if query:
+                logger.info(f"[STT]: Committed: {query!r}")
+                self.user_speaking.clear()
+                self._cancel_silence_timer()
+                await self.text_queue.put(query)
+                self._transition(AgentState.RESPONDING)
+
+    # ── Loops ─────────────────────────────────────────────────────────────────
 
     async def stt_loop(self):
-        full_user_query = ""
-
         async for msg in self.stt.stream():
+
             transcript = msg.get("transcript", "").strip()
             is_final = msg.get("is_final", False)
 
-            logger.debug(
-                f"[STT]: {'[FINAL]' if is_final else '[PARTIAL]'} {transcript!r}"
-            )
-
-            # watch for interruption when responding (speaking)
             if self.state == AgentState.RESPONDING:
-                if not is_final:
-                    logger.info("[STT]: Barge-in detected")
-                    self.user_speaking.set()
-                    self._flush_queues()
-                    self._transition(AgentState.LISTENING)
+                self._on_responding(is_final)
                 continue
 
             if not is_final or not transcript:
                 continue
 
-            # watch for wake word when on idle
+            transcript = transcript.strip()
+            logger.debug(f"[STT]: [FINAL] {transcript!r}")
+
             if self.state == AgentState.IDLE:
-                if _contains_wake_word(transcript):
-                    await self.response_queue.put(
-                        "Waking up... Listening for query"
-                    )  # change later
-                    full_user_query = ""
-                    self._transition(AgentState.LISTENING)
-                continue
-
-            # watch for stop words for exit
-            if _contains_stop_words(transcript):
-                await self.response_queue.put(
-                    "Entering Sleep. Wake me up if needed."
-                )  # change later
-                full_user_query = ""
-                self._transition(AgentState.IDLE)
-                continue
-
-            # check for commit words
-            commit_trigger = _find_commit_trigger(transcript, settings.COMMIT_WORDS)
-
-            if commit_trigger:
-                clean = transcript.rsplit(commit_trigger, 1)[0].strip()
-                if clean:
-                    full_user_query += " " + clean
-                logger.info(f"[STT]: Committed: {full_user_query!r}")
-                self.user_speaking.clear()
-                await self.text_queue.put(full_user_query.rstrip())
-                self._transition(AgentState.RESPONDING)
-                full_user_query = ""
-            else:
-                full_user_query += transcript + " "
-
-            if msg.get("is_last"):
-                logger.info("[STT]: Session complete")
-                break
+                await self._on_idle(transcript)
+            elif self.state == AgentState.LISTENING:
+                await self._on_listening(transcript)
 
     async def llm_loop(self):
         async for text_chunk in self.llm.stream():
@@ -165,3 +172,4 @@ class AgentPipeline:
             # get back to listening right after tts completes speaking
             if pcm_bytes is None and self.state == AgentState.RESPONDING:
                 self._transition(AgentState.LISTENING)
+                self._reset_silence_timer()
