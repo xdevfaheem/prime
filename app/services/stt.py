@@ -19,21 +19,20 @@ class STT:
 
     async def _send_audio(self, ws: websockets.ClientConnection):
         while self.running:
-            while not self.audio_in_q.empty():
-                chunk = self.audio_in_q.get_nowait()
-                if chunk is None:
-                    await ws.send(json.dumps({"type": "finalize"}))
-                    logger.info("[STT]: Sent finalize signal")
-                    continue
-                await ws.send(chunk)
-            await asyncio.sleep(0.05)
+            chunk = await self.audio_in_q.get()
+            if chunk is None:
+                await ws.send(json.dumps({"type": "finalize"}))
+                logger.info("[STT]: Sent finalize signal")
+                break
+            await ws.send(chunk)
 
     async def stream(self) -> AsyncGenerator[dict[str, str]]:
         logger.info("[STT]: Connecting...")
         params = {
-            "language": settings.SOURCE_LANG,
             "encoding": "linear16",
-            "sample_rate": settings.INPUT_AUDIO_SAMPLE_RATE,
+            "sample_rate": str(settings.INPUT_AUDIO_SAMPLE_RATE),
+            "language": settings.SOURCE_LANG,
+            "keywords": "Prime:3",  # keyword for boosting
         }
         headers = {"Authorization": "Bearer " + settings.SMALLEST_API_KEY}
         sender_task = None
@@ -48,8 +47,7 @@ class STT:
                 sender_task = asyncio.create_task(self._send_audio(ws))
 
                 async for raw_msg in ws:
-                    msg = json.loads(raw_msg)
-                    yield msg
+                    yield json.loads(raw_msg)
 
         finally:
             self.running = False

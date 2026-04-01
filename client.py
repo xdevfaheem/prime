@@ -1,5 +1,4 @@
 import asyncio
-import queue
 
 from loguru import logger
 
@@ -7,14 +6,14 @@ from app.core import log
 from app.pipeline import AgentPipeline
 from app.player import SpeakerPlayer
 from app.recorder import MicrophoneRecorder
-
+import queue
 log.setup()
 
 
 async def run():
 
-    recorder_q = asyncio.Queue(maxsize=400)
-    player_q = asyncio.Queue(maxsize=3)
+    recorder_q = asyncio.Queue(maxsize=500)
+    player_q = queue.Queue(maxsize=1)
 
     mic = MicrophoneRecorder(recorder_q)
     speaker = SpeakerPlayer(player_q)

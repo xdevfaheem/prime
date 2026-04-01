@@ -16,7 +16,7 @@ class AppSettings(BaseSettings):
     LLM_API_KEY: str
 
     INPUT_AUDIO_SAMPLE_RATE: int = 16000
-    INPUT_AUDIO_FRAME_DURATION_MS: int = 20
+    INPUT_AUDIO_FRAME_DURATION_MS: int = 256
 
     @computed_field()
     def INPUT_AUDIO_BLOCK_SIZE(self) -> int:

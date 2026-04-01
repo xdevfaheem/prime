@@ -3,7 +3,7 @@ import threading
 
 import pyaudio
 from loguru import logger
-import asyncio
+
 from app.core.config import settings
 
 PYAUDIO_FORMAT = pyaudio.paInt16
@@ -12,7 +12,7 @@ PYAUDIO_FORMAT = pyaudio.paInt16
 class SpeakerPlayer:
     """Plays raw int16 PCM chunks from TTS via a thread-safe queue."""
 
-    def __init__(self, q: asyncio.Queue):
+    def __init__(self, q: queue.Queue):
         self._q = q
         self._pa = pyaudio.PyAudio()
         self._stream = None
@@ -29,15 +29,12 @@ class SpeakerPlayer:
         logger.info("[Speaker]: Stream opened")
 
         while self._running:
-            try:
-                chunk = self._q.get_nowait()
-                if chunk is None:
-                    continue
-                self._stream.write(chunk)
-
-            except asyncio.QueueEmpty:
+            chunk = self._q.get()
+            if chunk is None:
                 continue
 
+            try:
+                self._stream.write(chunk)
             except Exception as e:
                 logger.error(f"[Speaker]: Write error: {e}")
                 break

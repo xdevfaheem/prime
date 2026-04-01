@@ -36,10 +36,7 @@ class MicrophoneRecorder:
                     settings.INPUT_AUDIO_BLOCK_SIZE,
                     exception_on_overflow=False,  # drop frames silently on overflow
                 )
-                self._q.put_nowait(data)
-
-            except asyncio.QueueFull:
-                logger.warning("[Mic]: Queue overflow — dropping frame")
+                self._loop.call_soon_threadsafe(self._push, data)
 
             except Exception as e:
                 logger.error(f"[Mic]: Read error: {e}")
@@ -48,8 +45,13 @@ class MicrophoneRecorder:
         self._stream.stop_stream()
         self._stream.close()
 
+    def _push(self, data: bytes):
+        try:
+            self._q.put_nowait(data)
+        except asyncio.QueueFull:
+            logger.warning("[MIC]: Queue overflow, dropping frames")
+
     def start(self):
-        # Must be called from within the running coroutine so the loop is live
         self._loop = asyncio.get_running_loop()
         self._running = True
         self._thread = threading.Thread(
