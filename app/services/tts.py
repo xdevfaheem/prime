@@ -22,7 +22,6 @@ class TTS:
     def __init__(self, response_q: asyncio.Queue[str | None]):
         self.text_q = response_q
         self.running = True
-        self.interrupt = False
 
     async def _send_text(self, ws: websockets.ClientConnection):
         while self.running:
@@ -68,10 +67,9 @@ class TTS:
 
                     if status == "complete":
                         # triggers end-of-reponse (state-switching responding -> listening)
-                        self.interrupt = False
                         yield None
 
-                    if status == "chunk" and not self.interrupt:
+                    if status == "chunk":
                         yield base64.b64decode(data["data"]["audio"])
 
         finally:

@@ -8,5 +8,6 @@ dependencies = [
     "litellm>=1.82.1",
     "loguru>=0.7.3",
     "pyaudio>=0.2.14",
+    "sarvamai>=0.1.27",
     "sounddevice>=0.5.5",
 ]

@@ -26,10 +26,11 @@ class AppSettings(BaseSettings):
 
     OUTPUT_AUDIO_SAMPLE_RATE: int = 16000
 
+    SARVAM_API_KEY: str
     SMALLEST_API_KEY: str
 
-    SOURCE_LANG: str = "en"
-    TARGET_LANG: str = "en"
+    SOURCE_LANG: str
+    TARGET_LANG: str
 
     TTS_VOICE_ID: str
 

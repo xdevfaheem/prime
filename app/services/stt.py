@@ -1,54 +1,62 @@
 import asyncio
-import json
-from typing import AsyncGenerator
-from urllib.parse import urlencode
+import base64
 
-import websockets
 from loguru import logger
+from sarvamai import AsyncSarvamAI
+from sarvamai.speech_to_text_streaming.socket_client import (
+    AsyncSpeechToTextStreamingSocketClient,
+)
 
 from app.core.config import settings
 from app.utils import cancel_task
 
-STT_WS_URL = "wss://api.smallest.ai/waves/v1/pulse/get_text"
-
 
 class STT:
-    def __init__(self, in_q: asyncio.Queue[bytes | None]):
+    def __init__(self, in_q: asyncio.Queue):
+        self.client = AsyncSarvamAI(api_subscription_key=settings.SARVAM_API_KEY)
         self.audio_in_q = in_q
+        self.audio_codec = "audio/wav"
         self.running = True
 
-    async def _send_audio(self, ws: websockets.ClientConnection):
+    async def _send_audio(self, ws: AsyncSpeechToTextStreamingSocketClient):
+
         while self.running:
             chunk = await self.audio_in_q.get()
             if chunk is None:
-                await ws.send(json.dumps({"type": "finalize"}))
+                await ws.flush()
                 logger.info("[STT]: Sent finalize signal")
                 break
-            await ws.send(chunk)
+            b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
+            await ws.transcribe(
+                b64_audio_chunk, self.audio_codec, settings.INPUT_AUDIO_SAMPLE_RATE
+            )
 
-    async def stream(self) -> AsyncGenerator[dict[str, str]]:
+    async def stream(self):
         logger.info("[STT]: Connecting...")
-        params = {
-            "encoding": "linear16",
-            "sample_rate": str(settings.INPUT_AUDIO_SAMPLE_RATE),
-            "language": settings.SOURCE_LANG,
-            "keywords": "Prime:3",  # keyword for boosting
-        }
-        headers = {"Authorization": "Bearer " + settings.SMALLEST_API_KEY}
-        sender_task = None
 
         try:
-            async with websockets.connect(
-                f"{STT_WS_URL}?{urlencode(params)}",
-                additional_headers=headers,
-                open_timeout=10,
-            ) as ws:
+            async with self.client.speech_to_text_streaming.connect(
+                model="saaras:v3",
+                mode="codemix",
+                language_code=settings.SOURCE_LANG,
+                vad_signals=True,
+                high_vad_sensitivity=True,
+                flush_signal=True,
+                sample_rate=str(settings.INPUT_AUDIO_SAMPLE_RATE),
+            ) as sarvam_ws:
+                # TODO: had to implement a keepalive mechanism, to prevent connection from dropping on idle.
                 logger.info("[STT]: Connected")
-                sender_task = asyncio.create_task(self._send_audio(ws))
+                sender_task = asyncio.create_task(self._send_audio(sarvam_ws))
 
-                async for raw_msg in ws:
-                    yield json.loads(raw_msg)
+                async for msg in sarvam_ws:
+                    yield msg
 
         finally:
+            # stop audio sender task
             self.running = False
+
+            if hasattr(sarvam_ws, "_websocket") and not sarvam_ws._websocket.closed:
+                await sarvam_ws._websocket.close()
+                logger.info("[STT]: Sarvam WebSocket connection closed.")
+
             await cancel_task(sender_task)
