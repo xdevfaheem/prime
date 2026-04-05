@@ -8,7 +8,7 @@ from sarvamai.speech_to_text_streaming.socket_client import (
 )
 
 from app.core.config import settings
-from app.utils import cancel_task
+from app.core.utils import cancel_task
 
 
 class STT:
@@ -27,9 +27,12 @@ class STT:
                 logger.info("[STT]: Sent finalize signal")
                 break
             b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
-            await ws.transcribe(
-                b64_audio_chunk, self.audio_codec, settings.INPUT_AUDIO_SAMPLE_RATE
-            )
+            try:
+                await ws.transcribe(
+                    b64_audio_chunk, self.audio_codec, settings.INPUT_AUDIO_SAMPLE_RATE
+                )
+            except Exception: # catches ConnectionClosedOk on shutdown
+                pass
 
     async def stream(self):
         logger.info("[STT]: Connecting...")

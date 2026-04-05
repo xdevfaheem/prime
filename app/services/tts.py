@@ -7,7 +7,7 @@ import websockets
 from loguru import logger
 
 from app.core.config import settings
-from app.utils import cancel_task
+from app.core.utils import cancel_task
 
 TTS_URL = "wss://api.smallest.ai/waves/v1/lightning-v3.1/get_speech/stream?timeout=60"
 

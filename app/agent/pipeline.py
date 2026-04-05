@@ -11,13 +11,13 @@ from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
 from app.agent.tools.mcp import MCPBridge
 from app.core.config import settings
-from app.services.stt import STT
-from app.services.tts import TTS
-from app.utils import (
+from app.core.utils import (
     _contains_stop_words,
     _contains_wake_word,
     _make_task_guard,
 )
+from app.services.stt import STT
+from app.services.tts import TTS
 
 
 class AgentState(enum.Enum):

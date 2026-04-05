@@ -8,7 +8,7 @@ from loguru import logger
 from app.agent.context import AgentContext
 from app.agent.tools.registry import ToolRegistry
 from app.core.config import settings
-from app.utils import _chunk_response
+from app.core.utils import _chunk_response
 
 litellm.drop_params = True
 

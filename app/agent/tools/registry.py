@@ -17,7 +17,7 @@ class ToolRegistry:
     def _load_native_tools(self) -> None:
         """Import all modules under app.agent.tools.* to trigger subclass registration."""
         for _, module_name, _ in pkgutil.iter_modules(app.agent.tools.__path__):
-            if module_name in ("base", "registry", "mcp"):
+            if module_name in ("base", "registry", "mcp", "shutdown"):
                 continue
             try:
                 importlib.import_module(f"app.agent.tools.{module_name}")
@@ -35,12 +35,12 @@ class ToolRegistry:
                 logger.warning(f"[Registry]: Failed to load {cls.__name__}: {e}")
 
     def load_external_tools(self, tools: list[Tool]):
-        """Load mcp tools at runtime"""
+        """Load any external tools at runtime"""
         for t in tools:
-            self._tools[t.name] = t
+            self.register(t)
 
     def register(self, tool: Tool) -> None:
-        """Register a tool at runtime (used for MCP tools)."""
+        """Register a tool at runtime."""
         self._tools[tool.name] = tool
         logger.debug(f"[Registry]: Added tool '{tool.name}'")
 
