@@ -1,12 +1,13 @@
 import asyncio
+import queue
 
 from loguru import logger
 
 from app.core import log
+from app.io.player import SpeakerPlayer
+from app.io.recorder import MicrophoneRecorder
 from app.pipeline import AgentPipeline
-from app.player import SpeakerPlayer
-from app.recorder import MicrophoneRecorder
-import queue
+
 log.setup()
 
 

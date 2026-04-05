@@ -1,8 +1,43 @@
 import asyncio
 import contextlib
+import re
 
 from loguru import logger
+
 from app.core.config import settings
+
+_HAS_WORD = re.compile(r"\w")
+_HARD = re.compile(r"[.!?।…]+\s*$")
+_SOFT = re.compile(r"[,;:\-–—]\s*$")
+_SOFT_MIN = 80
+_MAX_BUF = 200
+
+
+def _speakable(text: str) -> bool:
+    return bool(_HAS_WORD.search(text))
+
+
+def _should_yield(buf: str) -> bool:
+    s = buf.rstrip()
+    if _HARD.search(s):
+        return True
+    if len(s) >= _SOFT_MIN and _SOFT.search(s):
+        return True
+    return len(s) >= _MAX_BUF
+
+
+def _chunk_response(text: str):
+    """Split completed response into TTS-ready chunks at sentence boundaries."""
+    # Split on sentence-ending punctuation, keeping the delimiter
+    sentences = re.split(r"(?<=[.!?।…])\s+", text.strip())
+    buffer = ""
+    for sentence in sentences:
+        buffer += (" " if buffer else "") + sentence
+        if _should_yield(buffer):
+            yield buffer.strip()
+            buffer = ""
+    if buffer.strip() and _speakable(buffer):
+        yield buffer.strip()
 
 
 def _find_commit_trigger(transcript: str, commit_words: list[str]) -> str | None:
@@ -31,11 +66,15 @@ async def cancel_task(task: asyncio.Task | None):
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
+
 def _contains_wake_word(transcript: str) -> bool:
-    matched = settings.WAKE_WORDS in transcript.lower() #any(w.lower() in lower for w in settings.WAKE_WORDS)
+    matched = (
+        settings.WAKE_WORDS in transcript.lower()
+    )  # any(w.lower() in lower for w in settings.WAKE_WORDS)
     if matched:
         logger.info(f"[Pipeline]: Wake word detected in {transcript!r}")
     return matched
+
 
 def _contains_stop_words(transcript: str) -> bool:
     lower = transcript.lower()

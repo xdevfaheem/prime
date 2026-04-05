@@ -40,11 +40,12 @@ class STT:
                 mode="codemix",
                 language_code=settings.SOURCE_LANG,
                 vad_signals=True,
-                high_vad_sensitivity=True,
+                high_vad_sensitivity=False,
                 flush_signal=True,
                 sample_rate=str(settings.INPUT_AUDIO_SAMPLE_RATE),
             ) as sarvam_ws:
                 # TODO: had to implement a keepalive mechanism, to prevent connection from dropping on idle.
+
                 logger.info("[STT]: Connected")
                 sender_task = asyncio.create_task(self._send_audio(sarvam_ws))
 

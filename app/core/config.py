@@ -12,6 +12,8 @@ class AppSettings(BaseSettings):
         case_sensitive=True,
     )
 
+    USER_ID: str = "prime_user"
+
     LLM_ID: str
     LLM_API_KEY: str
 
@@ -28,6 +30,12 @@ class AppSettings(BaseSettings):
 
     SARVAM_API_KEY: str
     SMALLEST_API_KEY: str
+    MEM0_API_KEY: str
+    TAVILY_API_KEY: str
+
+    WORKSPACE_DIR_PATH: str
+    AGENT_MAX_ITERATION: int
+    AGENT_MAX_MESSAGES: int
 
     SOURCE_LANG: str
     TARGET_LANG: str
@@ -38,7 +46,8 @@ class AppSettings(BaseSettings):
     COMMIT_WORDS: list[str]
     STOP_WORDS: list[str]
 
-    SILENCE_TIMEOUT: float
+    INTERRUPTION_TIMEOUT: int
+    COMMIT_TIMEOUT: int
 
     LOG_DIR: str = "logs"
 
