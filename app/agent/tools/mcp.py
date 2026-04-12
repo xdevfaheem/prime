@@ -8,6 +8,7 @@ from typing import Any
 from loguru import logger
 
 from app.agent.tools.base import Tool
+from app.core.config import settings
 
 
 class MCPTool(Tool):

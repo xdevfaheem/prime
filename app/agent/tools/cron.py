@@ -7,7 +7,7 @@ from typing import Any
 from app.agent.tools.base import Tool
 from app.core.config import settings
 
-_JOBS_FILE = Path(settings.WORKSPACE_DIR_PATH) / "cron_jobs.json"
+_JOBS_FILE = settings.WORKSPACE_DIR_PATH / "cron_jobs.json"
 
 
 def _load_jobs() -> list[dict]:

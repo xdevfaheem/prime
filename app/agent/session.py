@@ -3,14 +3,12 @@ from pathlib import Path
 
 from loguru import logger
 
-from app.core.config import settings
-
 
 class SessionManager:
     """Persist Conversation across session"""
 
-    def __init__(self, user_id: str = "default"):
-        self.path = Path(settings.WORKSPACE_DIR_PATH) / f"{user_id}_session.jsonl"
+    def __init__(self, session_path: Path):
+        self.path = session_path
 
     def load(self, max_messages: int = 50) -> list[dict]:
         """Load conversation history, returning at most max_messages entries."""

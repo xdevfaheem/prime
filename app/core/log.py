@@ -1,5 +1,4 @@
 import sys
-from pathlib import Path
 
 from loguru import logger
 
@@ -8,8 +7,6 @@ from app.core.config import settings
 
 def setup():
     """Setup Logger"""
-
-    log_dir = Path(settings.LOG_DIR)
 
     logger.remove()
 
@@ -26,7 +23,7 @@ def setup():
 
     # File logging
     logger.add(
-        log_dir / "app.log",
+        settings.LOGS_DIR_PATH / "app.log",
         level="DEBUG",
         enqueue=True,
         rotation="10 MB",

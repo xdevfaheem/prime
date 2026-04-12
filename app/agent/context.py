@@ -1,6 +1,5 @@
 import json
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import json_repair
@@ -16,10 +15,13 @@ class AgentContext:
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
 
     def __init__(self):
-        self.workspace = Path(settings.WORKSPACE_DIR_PATH)
-        self.session = SessionManager(settings.USER_ID)
-
+        self.workspace = settings.WORKSPACE_DIR_PATH
         self.messages: list[dict[str, Any]] = []
+
+        session_dir = self.workspace / "sessions"
+        session_dir.parent.mkdir(parents=True, exist_ok=True)
+        session_file_path = session_dir / f"{settings.USER_ID}_session.jsonl"
+        self.session = SessionManager(session_file_path)
 
         # load system prompt
         user_memories = get_all_memory()
@@ -49,9 +51,7 @@ class AgentContext:
             )
             parts.append(mem_block)
 
-        return "\n\n---\n\nGO THOROUGH THE ABOVE INFORMATION AND INSTRUCTIONS CAREFULLY AND STICK TO IT".join(
-            parts
-        )
+        return "\n\n---\n\n".join(parts)
 
     def add_user_message(self, user_query: str):
         usr_msg = {"role": "user", "content": self.inject_runtime_context(user_query)}

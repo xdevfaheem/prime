@@ -3,13 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import date, datetime
-from pathlib import Path
 
 from loguru import logger
 
 from app.core.config import settings
 
-_JOBS_FILE = Path(settings.WORKSPACE_DIR_PATH) / ".jarvis" / "cron_jobs.json"
+_JOBS_FILE = settings.WORKSPACE_DIR_PATH / "cron_jobs.json"
 _TICK_SECONDS = 30
 
 

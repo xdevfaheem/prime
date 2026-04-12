@@ -1,13 +1,12 @@
 import asyncio
 import json
 from datetime import datetime
-from pathlib import Path
 
 from loguru import logger
 
 from app.core.config import settings
 
-_REMINDERS_FILE = Path(settings.WORKSPACE_DIR_PATH) / "reminders.json"
+_REMINDERS_FILE = settings.WORKSPACE_DIR_PATH / "reminders.json"
 _TICK_SECONDS = 15
 
 

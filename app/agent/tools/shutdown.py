@@ -11,7 +11,7 @@ class ShutdownTool(Tool):
     description = (
         "Shut down yourself, voice agent cleanly. "
         "Call this when the user asks you to stop, exit, quit, shut down, "
-        "or turn off the system."
+        "or turn off the system. follow it up with farewell message"
     )
     parameters = {
         "type": "object",
@@ -29,6 +29,5 @@ class ShutdownTool(Tool):
 
     async def execute(self, params: dict[str, Any]) -> str:
         reason = params.get("reason", "User requested shutdown.")
-        await asyncio.sleep(3)
         self._shutdown_event.set()
         return f"Shutting down. Reason: {reason}"

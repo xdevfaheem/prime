@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from app.agent.tools.base import Tool
+from app.core.config import settings
 
-_REMINDERS_FILE = Path.home() / ".jarvis" / "reminders.json"
+_REMINDERS_FILE = settings.WORKSPACE_DIR_PATH / "reminders.json"
 
 
 class SetReminderTool(Tool):

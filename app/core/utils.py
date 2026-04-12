@@ -55,7 +55,7 @@ def _make_task_guard(name: str):
         if task.cancelled():
             return
         if (exc := task.exception()) is not None:
-            logger.error(f"[Pipeline] Task '{name}' died: {exc!r}")
+            logger.error(f"[Pipeline] Task '{name}' died: {str(exc)}")
 
     return _cb
 
@@ -69,7 +69,7 @@ async def cancel_task(task: asyncio.Task | None):
 
 def _contains_wake_word(transcript: str) -> bool:
     matched = (
-        settings.WAKE_WORDS in transcript.lower()
+        settings.WAKE_WORD in transcript.lower()
     )  # any(w.lower() in lower for w in settings.WAKE_WORDS)
     if matched:
         logger.info(f"[Pipeline]: Wake word detected in {transcript!r}")
