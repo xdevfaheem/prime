@@ -9,14 +9,19 @@ from sarvamai.speech_to_text_streaming.socket_client import (
 
 from app.core.config import settings
 from app.core.utils import cancel_task
+from app.services.enhancer import SpeechEnhancer
 
 
 class STT:
     def __init__(self, in_q: asyncio.Queue):
         self.client = AsyncSarvamAI(api_subscription_key=settings.SARVAM_API_KEY)
+        self.speech_enhancer = SpeechEnhancer(
+            settings.INPUT_AUDIO_SAMPLE_RATE, settings.INPUT_AUDIO_NUM_FRAMES
+        )
         self.audio_in_q = in_q
         self.audio_codec = "audio/wav"
-        self.running = True
+        self.running: bool = True
+        self.last_vad_signal: bool = False
 
     async def _send_audio(self, ws: AsyncSpeechToTextStreamingSocketClient):
 
@@ -26,15 +31,22 @@ class STT:
                 await ws.flush()
                 logger.info("[STT]: Sent finalize signal")
                 break
-            b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
+
+            enhnaced_chunk = await self.speech_enhancer.enhance(chunk)
+            # enhnaced_chunk, vad_signal = await self.speech_enhancer.process(chunk)
+            # if vad_signal != self.last_vad_signal:
+            #     self.last_vad_signal = vad_signal
+            #     logger.info(f"[Enhancer]: {'Speech Started' if vad_signal else 'Speech Ended'}")
+            b64_audio_chunk = base64.b64encode(enhnaced_chunk).decode("utf-8")
             try:
                 await ws.transcribe(
                     b64_audio_chunk, self.audio_codec, settings.INPUT_AUDIO_SAMPLE_RATE
                 )
-            except Exception: # catches ConnectionClosedOk on shutdown
+            except Exception:  # catches ConnectionClosedOk on shutdown
                 pass
 
     async def stream(self):
+        await self.speech_enhancer.load()
         logger.info("[STT]: Connecting...")
 
         try:

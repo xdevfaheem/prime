@@ -28,6 +28,7 @@ class AppSettings(BaseSettings):
     SMALLEST_API_KEY: str
     MEM0_API_KEY: str
     TAVILY_API_KEY: str
+    AIC_API_KEY: str
 
     COMPOSIO_API_KEY: str
     COMPOSIO_USER_ID: str
@@ -43,6 +44,14 @@ class AppSettings(BaseSettings):
 
     INTERRUPTION_TIMEOUT: int
     COMMIT_TIMEOUT: int
+
+    # vad params, see docs.ai-coustics.com/guides/voice-activity-detection#vad-parameters
+    VAD_SENSITIVITY: int = 6
+    VAD_SPEECH_HOLD_S: float = 0.20
+    VAD_MIN_SPEECH_S: float = 0.05
+
+    # enhancement aggressiveness, see docs.ai-coustics.com/guides/speech-enhancement-for-asr
+    AUDIO_ENHANCEMENT_LEVEL: float = 0.5
 
     ESP32_IP: str
 

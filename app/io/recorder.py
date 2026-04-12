@@ -6,7 +6,7 @@ from loguru import logger
 
 from app.core.config import settings
 
-PYAUDIO_FORMAT = pyaudio.paInt16
+PYAUDIO_FORMAT = pyaudio.paFloat32
 
 
 class MicrophoneRecorder:
@@ -26,14 +26,14 @@ class MicrophoneRecorder:
             channels=1,
             rate=settings.INPUT_AUDIO_SAMPLE_RATE,
             input=True,
-            frames_per_buffer=settings.INPUT_AUDIO_BLOCK_SIZE,
+            frames_per_buffer=settings.INPUT_AUDIO_NUM_FRAMES,
         )
         logger.info("[Mic]: Stream opened")
 
         while self._running:
             try:
                 data = self._stream.read(
-                    settings.INPUT_AUDIO_BLOCK_SIZE,
+                    settings.INPUT_AUDIO_NUM_FRAMES,
                     exception_on_overflow=False,  # drop frames silently on overflow
                 )
                 self._loop.call_soon_threadsafe(self._push, data)
