@@ -70,7 +70,9 @@ class RecallMemoryTool(Tool):
         limit = params.get("limit") or 5
 
         try:
-            results = await memory_client.search(query, user_id=user_id, limit=limit)
+            results = await memory_client.search(
+                query, filters={"user_id": user_id}, limit=limit
+            )
             memories = [r["memory"] for r in (results.get("results") or [])]
             if not memories:
                 return "Could not recall anything. Results: None"

@@ -2,13 +2,13 @@ import asyncio
 import enum
 import queue
 import traceback
-from pathlib import Path
 
 from loguru import logger
 
 from app.agent.cron import CronService
 from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
+from app.agent.tools.composio import ComposioBridge
 from app.agent.tools.mcp import MCPBridge
 from app.core.config import settings
 from app.core.utils import (
@@ -45,7 +45,8 @@ class AgentPipeline:
         self.cron = CronService(self.response_queue, self.text_queue)
 
         # MCP bridge — connects at start(), injects tools into agent.tools registry
-        self.mcp = MCPBridge(Path(settings.WORKSPACE_DIR_PATH) / "mcp_servers.json")
+        self.mcp = MCPBridge(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
+        self.composio = ComposioBridge()
 
         self.tasks: list[asyncio.Task] = []
         self._silence_timer: asyncio.TimerHandle | None = None
@@ -59,10 +60,17 @@ class AgentPipeline:
         # Connect MCP servers and inject their tools before the agent loop starts
         await self.mcp.connect()
         mcp_tools = self.mcp.get_tools()
-
         if mcp_tools:
             self.agent.tools.load_external_tools(mcp_tools)
             logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
+
+        # Composio tools  ← new block, same pattern as MCP
+        composio_tools = await self.composio.get_tools()
+        if composio_tools:
+            self.agent.tools.load_external_tools(composio_tools)
+            logger.info(
+                f"[Pipeline]: {len(composio_tools)} Composio tool(s) registered."
+            )
 
         for name, coro in [
             ("stt_loop", self.stt_loop()),
@@ -76,9 +84,7 @@ class AgentPipeline:
             self.tasks.append(t)
 
         # indicate startup
-        self.response_queue.put_nowait(
-            "System Initiated. Call me if needed."
-        )  # change this
+        self.response_queue.put_nowait("System Initiated. Call me if needed.")
 
         await asyncio.gather(*self.tasks, return_exceptions=True)
 
@@ -87,6 +93,9 @@ class AgentPipeline:
             return
 
         logger.info("[Pipeline]: Stopping")
+
+        # indicate startup
+        await asyncio.sleep(3)  # wait for tts synthesis and playback
 
         self.stt.running = False
         self.agent.running = False

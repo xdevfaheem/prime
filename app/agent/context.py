@@ -5,6 +5,7 @@ from typing import Any
 import json_repair
 
 from app.agent.session import SessionManager
+from app.agent.skills import SkillsLoader
 from app.agent.tools.memory import get_all_memory
 from app.core.config import settings
 
@@ -22,6 +23,13 @@ class AgentContext:
         session_dir.parent.mkdir(parents=True, exist_ok=True)
         session_file_path = session_dir / f"{settings.USER_ID}_session.jsonl"
         self.session = SessionManager(session_file_path)
+
+        # Load skills
+        skills_dir = self.workspace / "skills"
+        skills_dir.parent.mkdir(parents=True, exist_ok=True)
+        skills_loader = SkillsLoader(skills_dir)
+        self._skills = skills_loader.load()
+        self._skills_section = skills_loader.build_prompt_section(self._skills)
 
         # load system prompt
         user_memories = get_all_memory()
@@ -43,6 +51,9 @@ class AgentContext:
         if bootstrap:
             parts.append(bootstrap)
 
+        if self._skills_section:
+            parts.append(self._skills_section)
+
         # memories about user
         if memories:
             mem_block = (
@@ -51,7 +62,9 @@ class AgentContext:
             )
             parts.append(mem_block)
 
-        return "\n\n---\n\n".join(parts)
+        return "\n\n---\n\n".join(
+            parts
+        )
 
     def add_user_message(self, user_query: str):
         usr_msg = {"role": "user", "content": self.inject_runtime_context(user_query)}

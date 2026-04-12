@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.utils import _chunk_response
 
 litellm.drop_params = True
+# litellm.modify_params = True
 
 
 class Agent:
@@ -44,6 +45,7 @@ class Agent:
                         messages=self.context.get_messages(),
                         tools=self.tools.get_tool_definitions(),
                         tool_choice="auto",
+                        reasoning_effort="none",
                         stream=False,
                         api_key=settings.LLM_API_KEY,
                     )
@@ -87,7 +89,7 @@ class Agent:
                             tool_name, tool.function.arguments
                         )
                         logger.info(
-                            f"[LLM]: <- Result of the {tool_name}. {str(result)[:50]}"
+                            f"[LLM]: <- Result of the {tool_name}. {str(result)}"
                         )
 
                         self.context.add_tool_result(tool.id, tool_name, result)
