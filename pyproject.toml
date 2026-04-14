@@ -17,5 +17,9 @@ dependencies = [
     "pyaudio>=0.2.14",
     "sarvamai>=0.1.27",
     "sounddevice>=0.5.5",
+    "supertonic",
     "tavily>=1.1.0",
 ]
+
+[tool.uv.sources]
+supertonic = { git = "https://github.com/vietanhdev/supertonic-py", branch = "fix/numpy2-compat" }

@@ -20,6 +20,9 @@ class AppSettings(BaseSettings):
     SOURCE_LANG: str
     TARGET_LANG: str
 
+    TTS_MODEL_ID: str
+    TTS_VOICE_ID: str
+
     INPUT_AUDIO_SAMPLE_RATE: int = 16000
     INPUT_AUDIO_FRAME_DURATION_MS: int = 256
     OUTPUT_AUDIO_SAMPLE_RATE: int = 16000
@@ -36,8 +39,6 @@ class AppSettings(BaseSettings):
 
     AGENT_MAX_ITERATION: int
     AGENT_MAX_MESSAGES: int
-
-    TTS_VOICE_ID: str
 
     WAKE_WORD: str
     STOP_WORDS: list[str]

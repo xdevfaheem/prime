@@ -1,71 +1,50 @@
 import asyncio
-import base64
-import json
-from typing import AsyncGenerator
 
-import websockets
 from loguru import logger
+from supertonic import TTS as SupertonicTTS
 
 from app.core.config import settings
-from app.core.utils import cancel_task
-
-TTS_URL = "wss://api.smallest.ai/waves/v1/lightning-v3.1/get_speech/stream?timeout=60"
 
 
-# https://waves-docs.smallest.ai/v4.0.0/content/api-references/lightning-v3.1-ws
 class TTS:
     def __init__(self, response_q: asyncio.Queue[str | None]):
         self.text_q = response_q
         self.running = True
         self.interrupt = False
 
-    async def _send_text(self, ws: websockets.ClientConnection):
+    async def stream(self):
+        logger.info(f"[TTS]: Loading Model {settings.TTS_MODEL_ID}")
+        tts_model = SupertonicTTS(
+            settings.TTS_MODEL_ID,
+            model_dir=settings.MODELS_DIR_PATH / "tts",
+            auto_download=True,
+        )
+        text_processor = tts_model.model.text_processor
+        style = tts_model.get_voice_style(settings.TTS_VOICE_ID)
+        logger.info("[TTS]: Loaded")
+
         while self.running:
-            chunk = await self.text_q.get()
-            await ws.send(
-                json.dumps(
-                    {
-                        "text": chunk,
-                        "voice_id": settings.TTS_VOICE_ID,
-                        "sample_rate": settings.OUTPUT_AUDIO_SAMPLE_RATE,
-                        "output_format": "pcm",
-                        "speed": 1.2,
-                        "complete_backoff_ms": 3000,
-                        **({"flush": True} if chunk is None else {}),
-                    }
+            text = await self.text_q.get()
+            if text:
+                # validate text could be synthesized
+                is_valid, unsupported = text_processor.validate_text(text)
+                if not is_valid:
+                    logger.debug(
+                        f"[TTS]: unsupported characters detected in text to be synthesized, {unsupported}. Will remove them."
+                    )
+                    # remove all unsupported char
+                    for char in unsupported:
+                        text = text.replace(char, "")
+
+                audio, _ = await asyncio.to_thread(
+                    tts_model.synthesize,
+                    text,
+                    voice_style=style,
+                    total_steps=4,
+                    speed=1.7,
                 )
-            )
-            if chunk is None:
-                logger.info("[TTS]: Sent finalize signal")
+                if not self.interrupt:
+                    yield audio.squeeze().tobytes()
 
-    async def stream(self) -> AsyncGenerator[bytes | None]:
-        logger.info("[TTS]: Connecting...")
-        headers = {"Authorization": "Bearer " + settings.SMALLEST_API_KEY}
-        sender_task = None
-
-        try:
-            async with websockets.connect(
-                TTS_URL, additional_headers=headers, open_timeout=10, ping_interval=20
-            ) as ws:
-                logger.info("[TTS]: Connected")
-                sender_task = asyncio.create_task(self._send_text(ws))
-
-                async for raw_msg in ws:
-                    data = json.loads(raw_msg)
-                    status = data.get("status")
-
-                    if status == "error":
-                        raise Exception(
-                            f"[TTS]: {data.get('error', {}).get('message', data)}"
-                        )
-
-                    if status == "complete":
-                        # triggers end-of-reponse (state-switching responding -> listening)
-                        yield None
-
-                    if status == "chunk" and not self.interrupt:
-                        yield base64.b64decode(data["data"]["audio"])
-
-        finally:
-            self.running = False
-            await cancel_task(sender_task)
+            else:
+                yield None  # EOS pass-through
