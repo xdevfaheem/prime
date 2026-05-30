@@ -62,9 +62,7 @@ class AgentContext:
             )
             parts.append(mem_block)
 
-        return "\n\n---\n\n".join(
-            parts
-        )
+        return "\n\n---\n\n".join(parts)
 
     def add_user_message(self, user_query: str):
         usr_msg = {"role": "user", "content": self.inject_runtime_context(user_query)}
@@ -122,6 +120,8 @@ class AgentContext:
 
     def interrupt(self):
         self.messages[-1]["content"] += " ... [Interrupted by user]"
+        if self.messages[-1]["tool_calls"]:
+            del self.messages[-1]["tool_calls"]
 
     def get_messages(self) -> list[dict]:
         system = self.messages[0]

@@ -1,5 +1,4 @@
 import asyncio
-import json
 from typing import AsyncGenerator
 
 import litellm
@@ -35,8 +34,8 @@ class Agent:
                 iteration += 1
 
                 if self.barge_in.is_set():
-                    logger.info("[LLM]: Barge-in before LLM call — aborting turn.")
                     self.context.interrupt()
+                    logger.info("[LLM]: Barge-in before LLM call — aborting turn.")
                     break
 
                 try:
@@ -51,7 +50,7 @@ class Agent:
                     )
                 except Exception as e:
                     logger.error(f"[LLM]: API error: {e}")
-                    yield f"Sorry, I ran into an error, {e}. Please try again."
+                    yield "Sorry, I ran into an error with LLM request. Please try again."
                     yield None
                     break
 
@@ -74,16 +73,13 @@ class Agent:
 
                     for tool in message.tool_calls:
                         if self.barge_in.is_set():
+                            self.context.interrupt()
                             logger.info("[LLM]: Barge-in mid-tool-chain — aborting.")
                             break
 
                         tool_name = tool.function.name
-                        tool_args = json.dumps(
-                            tool.function.arguments, ensure_ascii=False
-                        )
-
                         logger.info(
-                            f"[LLM]: -> Executing tool: {tool_name} with {tool_args[:50]}...)"
+                            f"[LLM]: -> {tool_name}({str(tool.function.arguments)[:80]})"
                         )
                         result = await self.tools.execute(
                             tool_name, tool.function.arguments
@@ -91,6 +87,10 @@ class Agent:
                         logger.info(
                             f"[LLM]: <- Result of the {tool_name}. {str(result)}"
                         )
+                        if self.barge_in.is_set():
+                            self.context.interrupt()
+                            logger.info("[LLM]: Barge-in after tool result — aborting.")
+                            break
 
                         self.context.add_tool_result(tool.id, tool_name, result)
                 else:
@@ -98,8 +98,9 @@ class Agent:
                     if final_text:
                         for chunk in _chunk_response(final_text):
                             if self.barge_in.is_set():
+                                self.context.interrupt()
                                 logger.info(
-                                    "[LLM]: Barge-in while yield response — aborting."
+                                    "[LLM]: Barge-in while yield response, aborting."
                                 )
                                 break
                             yield chunk

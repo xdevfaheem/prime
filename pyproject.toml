@@ -5,21 +5,20 @@ description = "Personal Real-time Intelligence with MultiModal Engagement"
 requires-python = ">=3.13"
 dependencies = [
     "aic-sdk>=2.1.1",
+    "aiortc>=1.14.0",
     "composio>=0.11.4",
     "fastapi[standard-no-fastapi-cloud-cli]>=0.135.1",
     "json-repair>=0.58.7",
     "litellm>=1.82.1",
     "loguru>=0.7.3",
     "mem0ai>=1.0.10",
+    "numpy>=2.4.6",
+    "onnxruntime>=1.26.0",
     "opencv-python>=4.13.0.92",
     "pillow>=12.2.0",
     "psutil>=7.2.2",
-    "pyaudio>=0.2.14",
     "sarvamai>=0.1.27",
     "sounddevice>=0.5.5",
-    "supertonic",
     "tavily>=1.1.0",
+    "transformers>=5.9.0",
 ]
-
-[tool.uv.sources]
-supertonic = { git = "https://github.com/vietanhdev/supertonic-py", branch = "fix/numpy2-compat" }

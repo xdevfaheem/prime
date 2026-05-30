@@ -1,27 +1,25 @@
 """Real-time speech enhancement + VAD using the ai-coustics SDK."""
 
+import asyncio
+
 import aic_sdk as aic
 import numpy as np
 from loguru import logger
 
 from app.core.config import settings
 
-MODEL_ID = "quail-vf-2.0-l-16khz"
+MODEL_ID = "quail-vf-2.1-s-16khz"
 MODEL_DIR = settings.MODELS_DIR_PATH / "aic"
 MODEL_DIR.parent.mkdir(exist_ok=True)
 
 
 class SpeechEnhancer:
-    def __init__(
-        self,
-        sample_rate: int,
-        block_size: int,  # frames per chunk (INPUT_AUDIO_BLOCK_SIZE)
-    ):
+    def __init__(self, q: asyncio.Queue[np.ndarray]):
 
-        self.sample_rate = sample_rate
-        self.num_frames = block_size
+        self.q = q
         self.processor: aic.ProcessorAsync | None = None
         self.vad_ctx: aic.VadContext | None = None
+        self.running = True
 
     async def load(self):
 
@@ -34,9 +32,10 @@ class SpeechEnhancer:
         # Mono microphone → 1 channel
         self.config = aic.ProcessorConfig.optimal(
             model,
-            sample_rate=self.sample_rate,
-            num_frames=self.num_frames,
+            sample_rate=settings.PIPELINE_INPUT_SAMPLE_RATE,
+            num_frames=settings.PIPELINE_INPUT_NUM_FRAMES,
             num_channels=1,
+            allow_variable_frames=True,
         )
         logger.debug(f"[Enhancer] Config: {self.config}")
 
@@ -54,22 +53,24 @@ class SpeechEnhancer:
             aic.VadParameter.Sensitivity, settings.VAD_SENSITIVITY
         )
         self.vad_ctx.set_parameter(
-            aic.VadParameter.SpeechHoldDuration, settings.VAD_SPEECH_HOLD_S
+            aic.VadParameter.SpeechHoldDuration, settings.VAD_SPEECH_HOLD_MS
         )
         self.vad_ctx.set_parameter(
-            aic.VadParameter.MinimumSpeechDuration, settings.VAD_MIN_SPEECH_S
+            aic.VadParameter.MinimumSpeechDuration, settings.VAD_MIN_SPEECH_MS
         )
         logger.info("[Enhancer]: Loaded")
 
-    async def enhance(self, raw_pcm: bytes) -> bytes:
+    async def enhance(self, samples: np.ndarray) -> bytes:
         try:
-            samples = np.frombuffer(raw_pcm, dtype=np.float32).reshape(1, -1)
             enhanced_samples = await self.processor.process_async(samples)
-
-            enhanced_int16 = (np.clip(enhanced_samples, -1.0, 1.0) * 32767).astype(
-                np.int16
-            )
-            return enhanced_int16.tobytes()  # , self.vad_ctx.is_speech_detected()
+            return enhanced_samples, self.vad_ctx.is_speech_detected()
 
         except Exception as e:
             logger.error(f"[Enhancer]: process() error: {e}")
+
+    async def stream(self) -> tuple[np.ndarray, bool]:
+        await self.load()
+
+        while self.running:
+            chunk = await self.q.get()
+            yield await self.enhance(chunk)

@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import re
+import traceback
 
 from loguru import logger
 
@@ -55,7 +56,15 @@ def _make_task_guard(name: str):
         if task.cancelled():
             return
         if (exc := task.exception()) is not None:
-            logger.error(f"[Pipeline] Task '{name}' died: {str(exc)}")
+            tb = "".join(
+                traceback.format_exception(
+                    type(exc),
+                    exc,
+                    exc.__traceback__,
+                )
+            )
+
+            logger.error(f"[Pipeline] Task '{name}' crashed\n{tb}")
 
     return _cb
 

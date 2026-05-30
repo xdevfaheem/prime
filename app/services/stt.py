@@ -9,44 +9,27 @@ from sarvamai.speech_to_text_streaming.socket_client import (
 
 from app.core.config import settings
 from app.core.utils import cancel_task
-from app.services.enhancer import SpeechEnhancer
 
 
 class STT:
-    def __init__(self, in_q: asyncio.Queue):
+    def __init__(self, q: asyncio.Queue[bytes]):
         self.client = AsyncSarvamAI(api_subscription_key=settings.SARVAM_API_KEY)
-        self.speech_enhancer = SpeechEnhancer(
-            settings.INPUT_AUDIO_SAMPLE_RATE, settings.INPUT_AUDIO_NUM_FRAMES
-        )
-        self.audio_in_q = in_q
-        self.audio_codec = "audio/wav"
+        self.q = q
         self.running: bool = True
-        self.last_vad_signal: bool = False
 
     async def _send_audio(self, ws: AsyncSpeechToTextStreamingSocketClient):
 
         while self.running:
-            chunk = await self.audio_in_q.get()
-            if chunk is None:
-                await ws.flush()
-                logger.info("[STT]: Sent finalize signal")
-                break
-
-            enhnaced_chunk = await self.speech_enhancer.enhance(chunk)
-            # enhnaced_chunk, vad_signal = await self.speech_enhancer.process(chunk)
-            # if vad_signal != self.last_vad_signal:
-            #     self.last_vad_signal = vad_signal
-            #     logger.info(f"[Enhancer]: {'Speech Started' if vad_signal else 'Speech Ended'}")
-            b64_audio_chunk = base64.b64encode(enhnaced_chunk).decode("utf-8")
+            chunk = await self.q.get()
+            b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
             try:
                 await ws.transcribe(
-                    b64_audio_chunk, self.audio_codec, settings.INPUT_AUDIO_SAMPLE_RATE
+                    b64_audio_chunk, "audio/wav", settings.PIPELINE_INPUT_SAMPLE_RATE
                 )
             except Exception:  # catches ConnectionClosedOk on shutdown
                 pass
 
     async def stream(self):
-        await self.speech_enhancer.load()
         logger.info("[STT]: Connecting...")
 
         try:
@@ -54,10 +37,10 @@ class STT:
                 model="saaras:v3",
                 mode="codemix",
                 language_code=settings.SOURCE_LANG,
-                vad_signals=True,
+                vad_signals=False,
                 high_vad_sensitivity=False,
                 flush_signal=True,
-                sample_rate=str(settings.INPUT_AUDIO_SAMPLE_RATE),
+                sample_rate=str(settings.PIPELINE_INPUT_SAMPLE_RATE),
             ) as sarvam_ws:
                 # TODO: had to implement a keepalive mechanism, to prevent connection from dropping on idle.
 

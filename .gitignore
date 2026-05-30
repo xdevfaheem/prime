@@ -6,9 +6,9 @@ dist/
 wheels/
 *.egg-info
 
-# Virtual environments
 .venv
 .env
 logs/
 .workspace/
 models/
+uv.lock
