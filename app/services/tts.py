@@ -1,50 +1,72 @@
 import asyncio
+import base64
+import json
+from typing import AsyncGenerator
 
+import websockets
 from loguru import logger
-from supertonic import TTS as SupertonicTTS
 
 from app.core.config import settings
+from app.core.utils import cancel_task
+
+TTS_URL = "wss://api.smallest.ai/waves/v1/tts/live"
 
 
+# https://waves-docs.smallest.ai/v4.0.0/content/api-references/lightning-v3.1-ws
+# https://docs.smallest.ai/waves/documentation/text-to-speech-lightning/
 class TTS:
-    def __init__(self, response_q: asyncio.Queue[str | None]):
-        self.text_q = response_q
+    def __init__(self, q: asyncio.Queue[str | None]):
+        self.q = q
         self.running = True
-        self.interrupt = False
 
-    async def stream(self):
-        logger.info(f"[TTS]: Loading Model {settings.TTS_MODEL_ID}")
-        tts_model = SupertonicTTS(
-            settings.TTS_MODEL_ID,
-            model_dir=settings.MODELS_DIR_PATH / "tts",
-            auto_download=True,
-        )
-        text_processor = tts_model.model.text_processor
-        style = tts_model.get_voice_style(settings.TTS_VOICE_ID)
-        logger.info("[TTS]: Loaded")
-
+    async def _send_text(self, ws: websockets.ClientConnection):
         while self.running:
-            text = await self.text_q.get()
-            if text:
-                # validate text could be synthesized
-                is_valid, unsupported = text_processor.validate_text(text)
-                if not is_valid:
-                    logger.debug(
-                        f"[TTS]: unsupported characters detected in text to be synthesized, {unsupported}. Will remove them."
-                    )
-                    # remove all unsupported char
-                    for char in unsupported:
-                        text = text.replace(char, "")
-
-                audio, _ = await asyncio.to_thread(
-                    tts_model.synthesize,
-                    text,
-                    voice_style=style,
-                    total_steps=4,
-                    speed=1.7,
+            chunk = await self.q.get()
+            await ws.send(
+                json.dumps(
+                    {
+                        "text": chunk,
+                        "voice_id": settings.TTS_VOICE_ID,
+                        "sample_rate": settings.PIPELINE_OUTPUT_SAMPLE_RATE,
+                        "model": "lightning_v3.1",
+                        "output_format": "pcm",
+                        "language": "auto",
+                        "speed": 1.1,
+                        "complete_backoff_ms": 3000,
+                        **({"flush": True} if chunk is None else {}),
+                    }
                 )
-                if not self.interrupt:
-                    yield audio.squeeze().tobytes()
+            )
+            if chunk is None:
+                logger.info("[TTS]: Sent finalize signal")
 
-            else:
-                yield None  # EOS pass-through
+    async def stream(self) -> AsyncGenerator[bytes | None]:
+        logger.info("[TTS]: Connecting...")
+        headers = {"Authorization": "Bearer " + settings.SMALLEST_API_KEY}
+        sender_task = None
+
+        try:
+            async with websockets.connect(
+                TTS_URL, additional_headers=headers, ping_timeout=10, ping_interval=20
+            ) as ws:
+                logger.info("[TTS]: Connected")
+                sender_task = asyncio.create_task(self._send_text(ws))
+
+                async for raw_msg in ws:
+                    data = json.loads(raw_msg)
+                    status = data.get("status")
+
+                    if status == "error":
+                        raise Exception(
+                            f"[TTS]: {data.get('error', {}).get('message', data)}"
+                        )
+
+                    if status == "complete":
+                        yield None
+
+                    if status == "chunk":
+                        yield base64.b64decode(data["data"]["audio"])
+
+        finally:
+            self.running = False
+            await cancel_task(sender_task)
