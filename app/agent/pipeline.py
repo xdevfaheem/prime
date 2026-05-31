@@ -56,7 +56,7 @@ class AgentPipeline:
         self.stt = STT(self.enhanced_audio_q)
         self.agent = Agent(self.transcript_q, self.barge_in)
         self.tts = TTS(self.response_q)
-        self.heartbeat = Heartbeat(self.response_q)
+        self.heartbeat = Heartbeat(self.transcript_q)
         self.cron = CronService(self.response_q, self.transcript_q)
 
         # MCP bridge — connects at start(), injects tools into agent.tools registry
@@ -77,8 +77,8 @@ class AgentPipeline:
 
         logger.info("[Pipeline]: Starting")
 
-        # load turn detection model
-        self.turn_analyzer.load()
+        await self.turn_analyzer.load() # load turn detection model
+        await self.enhancer.load() # load audio enhancer model
 
         # load external tools as native ones
         await self.mcp.connect()
@@ -173,8 +173,9 @@ class AgentPipeline:
 
         if not complete:
             logger.debug(f"[SmartTurn]: Incomplete (p={prob:.3f})")
+            self.turn_complete = False
             return
-        logger.info(f"[SmartTurn]: Complete (p={prob:.3f})")
+        logger.debug(f"[SmartTurn]: Complete (p={prob:.3f})")
         self.turn_complete = True
 
     async def stt_loop(self):
@@ -212,11 +213,11 @@ class AgentPipeline:
             if self.state == AgentState.LISTENING:
                 self.audio_buf.append(enhanced_chunk)
 
-            # float32 -> int16/signed16 -> bytes, for stt
-            enhanced_int16 = (np.clip(enhanced_chunk, -1.0, 1.0) * 32767).astype(
-                np.int16
-            )
-            await self.enhanced_audio_q.put(enhanced_int16.tobytes())
+                # float32 -> int16/signed16 -> bytes, for stt
+                enhanced_int16 = (np.clip(enhanced_chunk, -1.0, 1.0) * 32767).astype(
+                    np.int16
+                )
+                await self.enhanced_audio_q.put(enhanced_int16.tobytes())
 
     async def agent_loop(self):
         async for text_chunk in self.agent.stream():

@@ -60,7 +60,7 @@ class Heartbeat:
         for r in due:
             msg = r.get("message", "")
             logger.info(f"[Heartbeat]: Reminder due: {msg!r}")
-            await self._queue.put(f"Reminder: {msg}")
+            await self._queue.put(f"Remind the user: {msg}")
 
         if due:
             _save_reminders(pending)

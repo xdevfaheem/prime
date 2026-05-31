@@ -120,7 +120,7 @@ class AgentContext:
 
     def interrupt(self):
         self.messages[-1]["content"] += " ... [Interrupted by user]"
-        if self.messages[-1]["tool_calls"]:
+        if self.messages[-1].get("tool_calls"):
             del self.messages[-1]["tool_calls"]
 
     def get_messages(self) -> list[dict]:

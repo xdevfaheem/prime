@@ -36,7 +36,11 @@ class SmartTurnAnalyzer:
         self._session: ort.InferenceSession | None = None
         self._extractor: WhisperFeatureExtractor | None = None
 
-    def load(self) -> None:
+    async def load(self) -> None:
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._load)
+                                        
+    def _load(self):
         logger.info("[SmartTurn]: Loading ONNX model...")
 
         opts = ort.SessionOptions()

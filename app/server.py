@@ -96,7 +96,7 @@ async def signal(req: Request):
     async def on_connectionstatechange():
         logger.info(f"Connection State: {pc.connectionState}.")
 
-        if pc.connectionState == "connected":
+        if pc.connectionState == "connecting":
             await pl.start()
 
         if pc.connectionState in ("failed", "closed"):

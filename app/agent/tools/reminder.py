@@ -17,7 +17,7 @@ class SetReminderTool(Tool):
     name = "set_reminder"
     description = (
         "Set a one-time reminder that fires after a given number of minutes. "
-        "The agent will speak the reminder aloud when the time comes. "
+        "You'll get the reminder later to remind the user, when the specified time comes. "
         "For recurring reminders use add_cron_job instead."
     )
     parameters = {

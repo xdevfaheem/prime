@@ -69,8 +69,6 @@ class SpeechEnhancer:
             logger.error(f"[Enhancer]: process() error: {e}")
 
     async def stream(self) -> tuple[np.ndarray, bool]:
-        await self.load()
-
         while self.running:
             chunk = await self.q.get()
             yield await self.enhance(chunk)

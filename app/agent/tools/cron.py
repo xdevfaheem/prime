@@ -33,7 +33,7 @@ class AddCronJobTool(Tool):
         "Use for things like daily briefings, reminders, or periodic checks. "
         "Provide either 'interval_seconds' (e.g. 3600 for hourly) or "
         "'at_time' (e.g. '08:30' for daily at 8:30am). "
-        "job_type: 'speak' to say the message directly, 'query' to process it as a user request."
+        "job_type: 'speak' to say the message directly, 'query' to process it later as a user request."
     )
     parameters = {
         "type": "object",
