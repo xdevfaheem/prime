@@ -11,4 +11,3 @@ wheels/
 logs/
 .workspace/
 models/
-uv.lock
