@@ -16,6 +16,8 @@ class AppSettings(BaseSettings):
 
     LLM_ID: str
     LLM_API_KEY: str
+    LLM_API_BASE: None | str
+    LLM_REASONING_EFFORT: None | str
 
     SOURCE_LANG: str
     TARGET_LANG: str

@@ -595,8 +595,8 @@ async function connect() {
   log('Requesting microphone…');
   try {
     localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation:true, noiseSuppression:true, autoGainControl:true },
-      video: false,
+		audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1, latency: 0},
+		video: false,
     });
     log('Microphone granted.', 'ok');
   } catch(e) {

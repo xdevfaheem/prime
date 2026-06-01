@@ -198,6 +198,13 @@ class AgentPipeline:
 
     async def enhancer_loop(self):
         async for enhanced_chunk, vad_signal in self.enhancer.stream():
+
+            # float32 -> int16/signed16 -> bytes, for stt, pushed first, transcription is gated with listening
+            enhanced_int16 = (np.clip(enhanced_chunk, -1.0, 1.0) * 32767).astype(
+                np.int16
+            )
+            await self.enhanced_audio_q.put(enhanced_int16.tobytes())
+
             # fire vad edge handlers, done first so state is upto date
             if vad_signal != self.last_vad_signal:
                 self.last_vad_signal = vad_signal
@@ -213,11 +220,6 @@ class AgentPipeline:
             if self.state == AgentState.LISTENING:
                 self.audio_buf.append(enhanced_chunk)
 
-                # float32 -> int16/signed16 -> bytes, for stt
-                enhanced_int16 = (np.clip(enhanced_chunk, -1.0, 1.0) * 32767).astype(
-                    np.int16
-                )
-                await self.enhanced_audio_q.put(enhanced_int16.tobytes())
 
     async def agent_loop(self):
         async for text_chunk in self.agent.stream():

@@ -44,9 +44,9 @@ class Agent:
                         messages=self.context.get_messages(),
                         tools=self.tools.get_tool_definitions(),
                         tool_choice="auto",
-                        reasoning_effort="none",
-                        stream=False,
                         api_key=settings.LLM_API_KEY,
+                        api_base=settings.LLM_API_BASE,
+                        reasoning_effort=settings.LLM_REASONING_EFFORT,
                     )
                 except Exception as e:
                     logger.error(f"[LLM]: API error: {e}")
