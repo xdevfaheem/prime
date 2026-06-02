@@ -8,7 +8,6 @@ from loguru import logger
 from app.agent.cron import CronService
 from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
-from app.agent.tools.composio import ComposioBridge
 from app.agent.tools.mcp import MCPBridge
 from app.core.config import settings
 from app.core.utils import (
@@ -61,7 +60,6 @@ class AgentPipeline:
 
         # MCP bridge — connects at start(), injects tools into agent.tools registry
         self.mcp = MCPBridge(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
-        self.composio = ComposioBridge()
 
         self.agent_track = agent_track
         self.tasks: list[asyncio.Task] = []
@@ -77,20 +75,14 @@ class AgentPipeline:
 
         logger.info("[Pipeline]: Starting")
 
-        await self.turn_analyzer.load() # load turn detection model
-        await self.enhancer.load() # load audio enhancer model
+        await self.turn_analyzer.load()  # load turn detection model
+        await self.enhancer.load()  # load audio enhancer model
 
         # load external tools as native ones
         await self.mcp.connect()
         if mcp_tools := self.mcp.get_tools():
             self.agent.tools.load_external_tools(mcp_tools)
             logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
-
-        if composio_tools := await self.composio.get_tools():
-            self.agent.tools.load_external_tools(composio_tools)
-            logger.info(
-                f"[Pipeline]: {len(composio_tools)} Composio tool(s) registered."
-            )
 
         for name, coro in [
             ("enhancer_loop", self.enhancer_loop()),
@@ -198,7 +190,6 @@ class AgentPipeline:
 
     async def enhancer_loop(self):
         async for enhanced_chunk, vad_signal in self.enhancer.stream():
-
             # float32 -> int16/signed16 -> bytes, for stt, pushed first, transcription is gated with listening
             enhanced_int16 = (np.clip(enhanced_chunk, -1.0, 1.0) * 32767).astype(
                 np.int16
@@ -219,7 +210,6 @@ class AgentPipeline:
             # accumulate audio while user is speaking, includes intra-turn silence (informative for intonation).
             if self.state == AgentState.LISTENING:
                 self.audio_buf.append(enhanced_chunk)
-
 
     async def agent_loop(self):
         async for text_chunk in self.agent.stream():

@@ -34,10 +34,6 @@ class AppSettings(BaseSettings):
     TAVILY_API_KEY: str
     AIC_API_KEY: str
 
-    COMPOSIO_API_KEY: str
-    COMPOSIO_USER_ID: str
-    COMPOSIO_TOOLKITS_WITH_VERSIONS: dict[str, str] = {}
-
     AGENT_MAX_ITERATION: int
     AGENT_MAX_MESSAGES: int
 
