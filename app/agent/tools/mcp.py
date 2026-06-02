@@ -1,3 +1,4 @@
+import asyncio
 import json
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -6,6 +7,8 @@ from typing import Any
 import httpx
 from loguru import logger
 from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import streamable_http_client
 
 from app.agent.tools.base import Tool
 
@@ -62,6 +65,8 @@ class MCPBridge:
     Sessions are kept alive for the process lifetime via AsyncExitStack.
     """
 
+    # TODO: If a server dies during runtime, should remove its tools dynamically instead of keeping stale tool references alive.
+
     def __init__(self, config_path: Path):
         self._configs = self._load_config(config_path)
         self._stack = AsyncExitStack()
@@ -69,66 +74,66 @@ class MCPBridge:
 
     async def connect(self) -> None:
         await self._stack.__aenter__()
-        for cfg in self._configs:
+
+        for name, cfg in self._configs.items():
+            logger.info(f"[MCP:{name}] Connecting...")
+
             try:
-                await self._connect(cfg)
+                if cfg.get("command"):
+                    params = StdioServerParameters(
+                        command=cfg["command"],
+                        args=cfg.get("args", []),
+                        env=cfg.get("env"),
+                    )
+                    read, write = await self._stack.enter_async_context(
+                        stdio_client(params)
+                    )
+
+                elif cfg.get("url"):
+                    if headers := cfg.get("headers"):
+                        client = await self._stack.enter_async_context(
+                            httpx.AsyncClient(
+                                headers=headers,
+                                follow_redirects=True,
+                            )
+                        )
+                        read, write, _ = await self._stack.enter_async_context(
+                            streamable_http_client(cfg["url"], http_client=client)
+                        )
+                    else:
+                        read, write, _ = await self._stack.enter_async_context(
+                            streamable_http_client(cfg["url"])
+                        )
+
+                else:
+                    logger.warning(
+                        f"[MCP]: '{name}', No command or url configured, skipping..."
+                    )
+                    continue
+
+                session = await self._stack.enter_async_context(
+                    ClientSession(read, write)
+                )
+
+                logger.info(f"[MCP:{name}] Initializing session...")
+                await asyncio.wait_for(session.initialize(), timeout=10)
+
+                logger.info(f"[MCP:{name}] Listing tools...")
+                result = await asyncio.wait_for(session.list_tools(), timeout=10)
+
+                for tool_info in result.tools:
+                    tool = MCPTool(name, tool_info, session)
+                    self._tools.append(tool)
+                    logger.debug(f"[MCP]: Registered '{tool.name}'")
+
+                logger.info(
+                    f"[MCP]: '{name}' → {len(result.tools)} tool(s) registered."
+                )
+
             except Exception as e:
                 logger.error(
                     f"[MCP]: Failed to connect to '{cfg.get('name', '?')}': {e}"
                 )
-
-    async def _connect(self, cfg: dict) -> None:
-        name = cfg["name"]
-        transport = cfg.get("type", "stdio").lower()
-
-        if transport == "stdio":
-            from mcp.client.stdio import StdioServerParameters, stdio_client
-
-            params = StdioServerParameters(
-                command=cfg["command"],
-                args=cfg.get("args", []),
-                env=cfg.get("env"),
-            )
-            read, write = await self._stack.enter_async_context(stdio_client(params))
-
-        elif transport == "sse":
-            from mcp.client.sse import sse_client
-
-            read, write = await self._stack.enter_async_context(
-                sse_client(cfg["url"], headers=cfg.get("headers", {}))
-            )
-
-        elif transport == "http":
-            from mcp.client.streamable_http import streamable_http_client
-
-            client = await self._stack.enter_async_context(
-                httpx.AsyncClient(
-                    headers=cfg.get("headers", {}),
-                    timeout=httpx.Timeout(30, read=300),
-                    follow_redirects=True,
-                )
-            )
-            read, write, _ = await self._stack.enter_async_context(
-                streamable_http_client(cfg["url"], http_client=client)
-            )
-            logger.debug(f"{read, write}")
-
-        else:
-            logger.warning(f"[MCP]: Unknown transport '{transport}' for '{name}'")
-            return
-
-        session = await self._stack.enter_async_context(ClientSession(read, write))
-        await session.initialize()
-        await self._register_tools(name, session)
-        logger.info(f"[MCP]: Connected to '{name}' ({transport})")
-
-    async def _register_tools(self, server_name: str, session: Any) -> None:
-        result = await session.list_tools()
-        for tool_info in result.tools:
-            tool = MCPTool(server_name, tool_info, session)
-            self._tools.append(tool)
-            logger.debug(f"[MCP]: Registered '{tool.name}'")
-        logger.info(f"[MCP]: '{server_name}' → {len(result.tools)} tool(s)")
 
     def get_tools(self) -> list[MCPTool]:
         return self._tools
@@ -138,11 +143,11 @@ class MCPBridge:
         logger.info("[MCP]: All connections closed.")
 
     @staticmethod
-    def _load_config(path: Path) -> list[dict]:
+    def _load_config(path: Path) -> dict:
         if not path.exists():
-            return []
+            return {}
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except Exception as e:
             logger.warning(f"[MCP]: Could not load config from {path}: {e}")
-            return []
+            return {}

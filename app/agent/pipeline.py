@@ -78,11 +78,8 @@ class AgentPipeline:
         await self.turn_analyzer.load()  # load turn detection model
         await self.enhancer.load()  # load audio enhancer model
 
-        # load external tools as native ones
-        await self.mcp.connect()
-        if mcp_tools := self.mcp.get_tools():
-            self.agent.tools.load_external_tools(mcp_tools)
-            logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
+        # load mcp servers (external tools) as native ones
+        asyncio.create_task(self._init_mcp())
 
         for name, coro in [
             ("enhancer_loop", self.enhancer_loop()),
@@ -122,12 +119,21 @@ class AgentPipeline:
         await self.mcp.close()
         self.tasks = []
 
+    async def _init_mcp(self):
+        try:
+            await self.mcp.connect()
+            if mcp_tools := self.mcp.get_tools():
+                self.agent.tools.load_external_tools(mcp_tools)
+            logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
+
+        except Exception as e:
+            logger.error(f"MCP init failed: {e}")
+
     def _transition_state(self, new_state: AgentState):
         caller_name = sys._getframe(1).f_code.co_name
         logger.info(
             f"[Pipeline]: {self.state.value} → {new_state.value} | called by {caller_name}"
         )
-
         self.state = new_state
 
     def _flush_output(self):
