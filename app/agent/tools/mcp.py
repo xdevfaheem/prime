@@ -75,8 +75,10 @@ class MCPBridge:
     async def connect(self) -> None:
         await self._stack.__aenter__()
 
+        logger.info("[MCP]: Loading...")
+
         for name, cfg in self._configs.items():
-            logger.info(f"[MCP:{name}] Connecting...")
+            logger.info(f"[MCP]: Loading tools from '{name}' server")
 
             try:
                 if cfg.get("command"):
@@ -115,25 +117,23 @@ class MCPBridge:
                     ClientSession(read, write)
                 )
 
-                logger.info(f"[MCP:{name}] Initializing session...")
                 await asyncio.wait_for(session.initialize(), timeout=10)
-
-                logger.info(f"[MCP:{name}] Listing tools...")
                 result = await asyncio.wait_for(session.list_tools(), timeout=10)
 
                 for tool_info in result.tools:
                     tool = MCPTool(name, tool_info, session)
                     self._tools.append(tool)
-                    logger.debug(f"[MCP]: Registered '{tool.name}'")
 
                 logger.info(
-                    f"[MCP]: '{name}' → {len(result.tools)} tool(s) registered."
+                    f"[MCP]: Registered {len(result.tools)} tool(s) from '{name}' server."
                 )
 
             except Exception as e:
                 logger.error(
                     f"[MCP]: Failed to connect to '{cfg.get('name', '?')}': {e}"
                 )
+
+        logger.info("[MCP]: Loaded")
 
     def get_tools(self) -> list[MCPTool]:
         return self._tools

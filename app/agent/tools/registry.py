@@ -17,13 +17,16 @@ class ToolRegistry:
 
     def _load_native_tools(self) -> None:
         """Import all modules under app.agent.tools.* to trigger subclass registration."""
+
         for _, module_name, _ in pkgutil.iter_modules(app.agent.tools.__path__):
             if module_name in ("base", "registry", "mcp", "shutdown"):
                 continue
             try:
                 importlib.import_module(f"app.agent.tools.{module_name}")
             except Exception as e:
-                logger.warning(f"[Registry]: Failed to import tools.{module_name}: {e}")
+                logger.warning(
+                    f"[Tool Registry]: Failed to import tools.{module_name}: {e}"
+                )
 
         for cls in Tool.__subclasses__():
             if cls.__name__ in ("MCPTool", "ShutdownTool"):
@@ -31,9 +34,9 @@ class ToolRegistry:
             try:
                 instance = cls()
                 self._tools[instance.name] = instance
-                logger.debug(f"[Registry]: Loaded native tool '{instance.name}'")
+                logger.debug(f"[Tool Registry]: Loaded native tool: '{instance.name}'")
             except Exception as e:
-                logger.warning(f"[Registry]: Failed to load {cls.__name__}: {e}")
+                logger.warning(f"[Tool Registry]: Failed to load {cls.__name__}: {e}")
 
     def load_external_tools(self, tools: list[Tool]):
         """Load any external tools at runtime"""
@@ -43,7 +46,7 @@ class ToolRegistry:
     def register(self, tool: Tool) -> None:
         """Register a tool at runtime."""
         self._tools[tool.name] = tool
-        logger.debug(f"[Registry]: Added tool '{tool.name}'")
+        logger.debug(f"[Tool Registry]: Loaded external tool: '{tool.name}'")
 
     def get(self, name: str) -> Tool | None:
         """Get a tool by name."""

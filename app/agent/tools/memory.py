@@ -91,7 +91,7 @@ def get_all_memory() -> list[str]:
         results = client.get_all(
             filters={"user_id": user_id},
         )
-        logger.debug(f"[MEM0]: {results}")
+        logger.info("[Memory]: Loaded")
         return [r["memory"] for r in (results.get("results") or [])]
     except Exception as e:
         logger.warning(f"[Memory]: get_all failed: {e}")

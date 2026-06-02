@@ -73,7 +73,7 @@ class AgentPipeline:
             return
         self.running = True
 
-        logger.info("[Pipeline]: Starting")
+        logger.info("[Pipeline]: Starting...")
 
         await self.turn_analyzer.load()  # load turn detection model
         await self.enhancer.load()  # load audio enhancer model
@@ -101,7 +101,7 @@ class AgentPipeline:
             return
         self.running = False
 
-        logger.info("[Pipeline]: Stopping")
+        logger.info("[Pipeline]: Stopping...")
 
         await asyncio.sleep(3)  # wait for tts synthesis and playback
 

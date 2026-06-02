@@ -23,9 +23,7 @@ class SpeechEnhancer:
 
     async def load(self):
 
-        logger.info(
-            f"[Enhancer]: Downloading/loading and setting up the model '{MODEL_ID}' ..."
-        )
+        logger.info("[Enhancer]: Loading...")
         model_path = await aic.Model.download_async(MODEL_ID, str(MODEL_DIR))
         model = aic.Model.from_file(model_path)
 
@@ -37,7 +35,6 @@ class SpeechEnhancer:
             num_channels=1,
             allow_variable_frames=True,
         )
-        logger.debug(f"[Enhancer] Config: {self.config}")
 
         self.processor = aic.ProcessorAsync(model, settings.AIC_API_KEY)
         await self.processor.initialize_async(self.config)

@@ -94,7 +94,7 @@ async def signal(req: Request):
 
     @pc.on("connectionstatechange")
     async def on_connectionstatechange():
-        logger.info(f"Connection State: {pc.connectionState}.")
+        logger.info(f"Connection State: {pc.connectionState}")
 
         if pc.connectionState == "connecting":
             await pl.start()
@@ -106,7 +106,6 @@ async def signal(req: Request):
     # process incoming audio track from client
     @pc.on("track")
     async def on_track(track: AudioStreamTrack):
-        logger.debug("Track Received on Server")
 
         @track.on("ended")
         async def on_track_end():

@@ -40,8 +40,8 @@ class SmartTurnAnalyzer:
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self._load)
                                         
-    def _load(self):
-        logger.info("[SmartTurn]: Loading ONNX model...")
+    def _load(self) -> None:
+        logger.info("[SmartTurn]: Loading...")
 
         opts = ort.SessionOptions()
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
