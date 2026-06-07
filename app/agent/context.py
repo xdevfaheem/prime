@@ -1,61 +1,59 @@
+import getpass
 import json
+import os
+import platform
+import socket
+import time as _time
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import json_repair
+from loguru import logger
 
-from app.agent.session import SessionManager
-from app.agent.skills import SkillsLoader
 from app.agent.tools.memory import get_all_memory
 from app.core.config import settings
+from app.core.utils import _parse_frontmatter
 
 
 class AgentContext:
-    """Builds the system prompt, construct message for all roles, injects runtime metadata, etc"""
+    """Load session, skills, builds the system prompt, construct message for all roles, injects runtime metadata, etc"""
 
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
 
-    def __init__(self):
-        self.workspace = settings.WORKSPACE_DIR_PATH
-        self.messages: list[dict[str, Any]] = []
+    def __init__(self, workspace: Path):
+        self.workspace = workspace
 
-        session_dir = self.workspace / "sessions"
-        session_dir.parent.mkdir(parents=True, exist_ok=True)
-        session_file_path = session_dir / f"{settings.USER_ID}_session.jsonl"
-        self.session = SessionManager(session_file_path)
+        self.session_path = workspace / "sessions" / f"{settings.USER_ID}_session.jsonl"
+        self.skills_dir = workspace / "skills"
 
-        # Load skills
-        skills_dir = self.workspace / "skills"
-        skills_dir.parent.mkdir(parents=True, exist_ok=True)
-        skills_loader = SkillsLoader(skills_dir)
-        self._skills = skills_loader.load()
-        self._skills_section = skills_loader.build_prompt_section(self._skills)
+        # global system prompt
+        self.system_prompt = [
+            {"role": "system", "content": self._build_system_prompt()}
+        ]
+        print(self.system_prompt[0]["content"])
 
-        # load system prompt
-        user_memories = get_all_memory()
-        system_prompt = self.build_system_prompt(user_memories)
-        self.messages.append({"role": "system", "content": system_prompt})
+        # initiate conversation history
+        self.messages = []
+        self.messages.extend(self._load_session())
 
-        # restore conversation history from disk
-        # history = self.session.load()
-        # self.messages.extend(history)
+    def _build_system_prompt(self) -> str:
 
-    def build_system_prompt(self, memories: list[str] | None) -> str:
         parts = []
 
-        # Core identity
-        parts.append(self._get_runtime_identity())
+        # sys info
+        parts.append(self._get_system_identity())
 
-        # Bootstrap files
-        bootstrap = self._load_bootstrap_files()
-        if bootstrap:
+        # agent files
+        if bootstrap := self._load_bootstrap_files():
             parts.append(bootstrap)
 
-        if self._skills_section:
-            parts.append(self._skills_section)
+        # agent skills
+        if skills := self._load_skills_section():
+            parts.append(skills)
 
         # memories about user
-        if memories:
+        if memories := get_all_memory():
             mem_block = (
                 "## User Memory: What you already know about this user\n"
                 + "\n".join(f"- {i + 1}. {m}" for i, m in enumerate(memories))
@@ -66,8 +64,8 @@ class AgentContext:
 
     def add_user_message(self, user_query: str):
         usr_msg = {"role": "user", "content": self.inject_runtime_context(user_query)}
-        self.session.append(usr_msg)
         self.messages.append(usr_msg)
+        self.append_to_session(usr_msg)
 
     def add_assistant_message(self, message: Any):
         assistant_message: dict[str, Any] = {"role": "assistant"}
@@ -105,7 +103,7 @@ class AgentContext:
         ):
             return
 
-        self.session.append(assistant_message)
+        self.append_to_session(assistant_message)
         self.messages.append(assistant_message)
 
     def add_tool_result(self, tool_call_id: str, tool_name: str, result: str):
@@ -115,7 +113,7 @@ class AgentContext:
             "name": tool_name,
             "content": result,
         }
-        self.session.append(tool_result_msg)
+        self.append_to_session(tool_result_msg)
         self.messages.append(tool_result_msg)
 
     def interrupt(self):
@@ -124,36 +122,25 @@ class AgentContext:
             del self.messages[-1]["tool_calls"]
 
     def get_messages(self) -> list[dict]:
-        system = self.messages[0]
-        history = self.messages[1:]
-        if len(history) > settings.AGENT_MAX_MESSAGES:
-            history = history[-settings.AGENT_MAX_MESSAGES :]
-        return [system, *history]
+        # can do better, summarize? compact? mem?
+        return self.system_prompt + self.messages[-settings.AGENT_MAX_MESSAGES :]
 
     def inject_runtime_context(self, user_text: str) -> str:
-        # maybe add some anyore context
+        # maybe add more usefull current/runtime context
         now = datetime.now().strftime("%A %B %d %Y, %I:%M %p")
-        return f"[{now}]\n{user_text}"
+        return f"[{now}]\n{user_text}"  # better formatting?
 
-    def _get_runtime_identity(self):
-        import getpass
-        import os
-        import platform
-        import socket
-        import time as _time
-        from datetime import datetime
+    def _get_system_identity(self):
 
-        now = datetime.now().strftime("%A %B %d %Y, %I:%M %p")
         tz = _time.strftime("%Z") or "UTC"
         system = platform.system()
 
         return (
-            f"## Time\n{now} ({tz})\n\n"
-            f"## Runtime\n"
+            "## System Information\n\n"
+            f"TimeZone: {tz}\n"
             f"OS: {'macOS' if system == 'Darwin' else system}\n"
             f"Arch: {platform.machine()}\n"
             f"Python: {platform.python_version()}\n\n"
-            f"## Machine\n"
             f"Host: {socket.gethostname()}\n"
             f"User: {getpass.getuser()}\n"
             f"CWD: {os.getcwd()}"
@@ -170,3 +157,76 @@ class AgentContext:
                 parts.append(f"## {filename}\n\n{content}")
 
         return "\n\n".join(parts) if parts else ""
+
+    def _load_session(self) -> list[dict]:
+        """Load conversation history"""
+        if not self.session_path.exists():
+            return []
+
+        messages: list[dict] = []
+        with self.session_path.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    messages.append(json.loads(line))
+                except json.JSONDecodeError:
+                    logger.warning("[Session]: Skipping corrupt line")
+
+        # bound in-memory history; disk retains full history
+        if len(messages) > settings.AGENT_MAX_MESSAGES:
+            messages = messages[-settings.AGENT_MAX_MESSAGES :]
+
+        logger.info(f"[Session]: Loaded {len(messages)} messages")
+        return messages
+
+    def _load_skills_section(self) -> str:
+        if not self.skills_dir.exists():
+            return ""
+
+        skills = []
+        for item in sorted(self.skills_dir.iterdir()):
+            if not item.is_dir():
+                continue
+
+            skill_md = item / "SKILL.md"
+            if not skill_md.exists():
+                logger.debug(f"[Skills]: Skipping '{item.name}' (no SKILL.md)")
+                continue
+
+            try:
+                meta = _parse_frontmatter(skill_md.read_text(encoding="utf-8"))
+            except Exception as e:
+                logger.warning(f"[Skills]: Failed to read '{item.name}': {e}")
+                continue
+
+            name = str(meta.get("name") or item.name)
+            description = str(meta.get("description") or "")
+            if not description:
+                logger.warning(
+                    f"[Skills]: '{item.name}' has no description in frontmatter"
+                )
+            skills.append(
+                f"Name: {name}\nDescription: {description}\nLocation: {skill_md.resolve()}\n"
+            )
+
+        if skills:
+            logger.info(f"[Skills]: {len(skills)} skill(s) found.")
+            return "\n".join(
+                [
+                    "## Available Skills",
+                    "The following skills provide specialized instructions for specific tasks."
+                    "When a task matches a skill's description, use your file-read tool to load the SKILL.md"
+                    "at the listed location and carefully read it thoroughly before proceeding and follow the instruction properly"
+                    "When a skill references relative paths, resolve them against the skill's"
+                    "directory (the parent of SKILL.md) and use absolute paths in tool calls.",
+                ]
+                + skills
+            )
+        else:
+            return ""
+
+    def append_to_session(self, msg: dict) -> None:
+        with self.session_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(msg) + "\n")

@@ -3,6 +3,7 @@ import contextlib
 import re
 import traceback
 
+import yaml
 from loguru import logger
 
 from app.core.config import settings
@@ -12,6 +13,17 @@ _HARD = re.compile(r"[.!?।…]+\s*$")
 _SOFT = re.compile(r"[,;:\-–—]\s*$")
 _SOFT_MIN = 80
 _MAX_BUF = 200
+_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+
+
+def _parse_frontmatter(text: str) -> dict:
+    m = _FRONTMATTER_RE.match(text)
+    if not m:
+        return {}
+    try:
+        return yaml.safe_load(m.group(1)) or {}
+    except yaml.YAMLError:
+        return {}
 
 
 def _speakable(text: str) -> bool:
