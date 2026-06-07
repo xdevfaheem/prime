@@ -23,7 +23,7 @@ class MCPTool(Tool):
 
     @property
     def name(self) -> str:
-        return f"{self._server_name}_{self._tool_info.name}"
+        return f"{self._tool_info.name}"
 
     @property
     def description(self) -> str:

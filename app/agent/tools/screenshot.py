@@ -3,6 +3,7 @@ import base64
 from io import BytesIO
 from typing import Any
 
+import PIL.ImageGrab
 from loguru import logger
 
 # Shared with see.py — both write here, orchestrator reads and clears
@@ -22,9 +23,8 @@ class ScreenshotTool(Tool):
 
         def take_screenshot():
             try:
-                import PIL.ImageGrab  # type: ignore
-
                 img = PIL.ImageGrab.grab()
+
                 # Resize to reduce token cost — max 1280px wide
                 max_w = 1280
                 if img.width > max_w:
@@ -43,7 +43,7 @@ class ScreenshotTool(Tool):
                     },
                     {
                         "type": "text",
-                        "text": "This is the captured camera frame.",
+                        "text": "This is the captured screen frame.",
                     },
                 ]
                 return image_array

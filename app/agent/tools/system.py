@@ -4,21 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import platform
-import webbrowser
-from datetime import datetime
 from typing import Any
 
 from app.agent.tools.base import Tool
-
-
-class DateTimeTool(Tool):
-    name = "get_datetime"
-    description = "Get the current local date and time."
-    parameters = {"type": "object", "properties": {}, "required": []}
-    filler_phrase = None
-
-    async def execute(self, params: dict[str, Any]) -> str:
-        return datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
 
 
 class SystemInfoTool(Tool):
@@ -55,26 +43,6 @@ class SystemInfoTool(Tool):
             return "\n".join(parts)
 
         return await asyncio.to_thread(_collect)
-
-
-class OpenURLTool(Tool):
-    name = "open_url"
-    description = "Open a URL in the default browser."
-    parameters = {
-        "type": "object",
-        "properties": {"url": {"type": "string", "description": "The URL to open."}},
-        "required": ["url"],
-    }
-    filler_phrase = None
-
-    async def execute(self, params: dict[str, Any]) -> str:
-        def _open_url(url: str):
-            if not url.startswith(("http://", "https://")):
-                url = "https://" + url
-            webbrowser.open(url)
-            return f"Opened {url} in browser."
-
-        return await asyncio.to_thread(_open_url, params["url"])
 
 
 class RunCommandTool(Tool):
@@ -118,7 +86,7 @@ class RunCommandTool(Tool):
             if err:
                 result += f"\nSTDERR: {err}" if result else err
             return (
-                result[:2000]
+                result[:2000] + "..."
                 if result
                 else f"Command exited with code {proc.returncode}."
             )
