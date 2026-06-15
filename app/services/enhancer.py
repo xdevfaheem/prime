@@ -17,18 +17,13 @@ class SpeechEnhancer:
     def __init__(self, q: asyncio.Queue[np.ndarray]):
 
         self.q = q
-        self.processor: aic.ProcessorAsync | None = None
-        self.vad_ctx: aic.VadContext | None = None
-        self.running = True
-
-    async def load(self):
 
         logger.info("[Enhancer]: Loading...")
-        model_path = await aic.Model.download_async(MODEL_ID, str(MODEL_DIR))
+        model_path = aic.Model.download(MODEL_ID, str(MODEL_DIR))
         model = aic.Model.from_file(model_path)
 
         # Mono microphone → 1 channel
-        self.config = aic.ProcessorConfig.optimal(
+        processor_config = aic.ProcessorConfig.optimal(
             model,
             sample_rate=settings.PIPELINE_INPUT_SAMPLE_RATE,
             num_frames=settings.PIPELINE_INPUT_NUM_FRAMES,
@@ -36,8 +31,9 @@ class SpeechEnhancer:
             allow_variable_frames=True,
         )
 
-        self.processor = aic.ProcessorAsync(model, settings.AIC_API_KEY)
-        await self.processor.initialize_async(self.config)
+        self.processor = aic.ProcessorAsync(
+            model, settings.AIC_API_KEY, processor_config
+        )
 
         proc_ctx = self.processor.get_processor_context()
         proc_ctx.set_parameter(
@@ -57,7 +53,7 @@ class SpeechEnhancer:
         )
         logger.info("[Enhancer]: Loaded")
 
-    async def enhance(self, samples: np.ndarray) -> bytes:
+    async def enhance(self, samples: np.ndarray) -> tuple[np.ndarray, bool]:
         try:
             enhanced_samples = await self.processor.process_async(samples)
             return enhanced_samples, self.vad_ctx.is_speech_detected()
@@ -66,6 +62,6 @@ class SpeechEnhancer:
             logger.error(f"[Enhancer]: process() error: {e}")
 
     async def stream(self) -> tuple[np.ndarray, bool]:
-        while self.running:
+        while True:
             chunk = await self.q.get()
             yield await self.enhance(chunk)

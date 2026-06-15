@@ -17,10 +17,9 @@ TTS_URL = "wss://api.smallest.ai/waves/v1/tts/live"
 class TTS:
     def __init__(self, q: asyncio.Queue[str | None]):
         self.q = q
-        self.running = True
 
     async def _send_text(self, ws: websockets.ClientConnection):
-        while self.running:
+        while True:
             chunk = await self.q.get()
             await ws.send(
                 json.dumps(
@@ -68,5 +67,4 @@ class TTS:
                         yield base64.b64decode(data["data"]["audio"])
 
         finally:
-            self.running = False
             await cancel_task(sender_task)

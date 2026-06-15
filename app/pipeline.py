@@ -58,7 +58,6 @@ class AgentPipeline:
         self.heartbeat = Heartbeat(self.transcript_q)
         self.cron = CronService(self.response_q, self.transcript_q)
 
-        # MCP bridge — connects at start(), injects tools into agent.tools registry
         self.mcp = MCPBridge(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
 
         self.agent_track = agent_track
@@ -95,6 +94,7 @@ class AgentPipeline:
 
         # indicate startup
         self.response_q.put_nowait("System Initiated. Call me if needed.")
+        logger.info("[Pipeline]: Started")
 
     async def stop(self):
         if not self.running:
@@ -102,22 +102,15 @@ class AgentPipeline:
         self.running = False
 
         logger.info("[Pipeline]: Stopping...")
-
         await asyncio.sleep(3)  # wait for tts synthesis and playback
-
-        self.enhancer.running = False
-        self.stt.running = False
-        self.agent.running = False
-        self.tts.running = False
-        self.heartbeat.running = False
-        self.cron.running = False
 
         for t in self.tasks:
             t.cancel()
-
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.tasks.clear()
+
         await self.mcp.close()
-        self.tasks = []
+        logger.info("[Pipeline]: Stopped")
 
     async def _init_mcp(self):
         try:

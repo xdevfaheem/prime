@@ -33,14 +33,6 @@ MODEL_DIR = settings.MODELS_DIR_PATH / "smart_turn" / "smart-turn-v3.2-cpu.onnx"
 
 class SmartTurnAnalyzer:
     def __init__(self):
-        self._session: ort.InferenceSession | None = None
-        self._extractor: WhisperFeatureExtractor | None = None
-
-    async def load(self) -> None:
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._load)
-                                        
-    def _load(self) -> None:
         logger.info("[SmartTurn]: Loading...")
 
         opts = ort.SessionOptions()
@@ -52,8 +44,6 @@ class SmartTurnAnalyzer:
         self._extractor = WhisperFeatureExtractor(chunk_length=_MAX_SECONDS)
 
         logger.info("[SmartTurn]: Loaded")
-
-    # ── sync inference (run in executor) ─────────────────────────────────────
 
     @staticmethod
     def _truncate_or_pad(audio_f32: np.ndarray) -> np.ndarray:

@@ -1,6 +1,5 @@
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Set
 
 import av
 import numpy as np
@@ -11,33 +10,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from loguru import logger
 
-from app.agent.pipeline import AgentPipeline
 from app.core import logging
 from app.core.config import settings
+from app.pipeline import AgentPipeline
 from app.transport import AgentAudioTrack
-
-# setting up logger
-logging.setup()
-
-# active peer connections and tasks
-pcs: Set[RTCPeerConnection] = set()
 
 
 @asynccontextmanager
 async def lifespan_func(app: FastAPI):
 
-    logger.info("Starting Up the WebRTC server")
+    logging.setup()
+    logger.info("[Server]: Starting up...")
 
     yield
 
-    # close peer connections
-    logger.info("Closing up Peer Connections...")
-    pc_coros = [pc.close() for pc in pcs]
-    await asyncio.gather(*pc_coros)
-    pcs.clear()
-    logger.info("Peer Connections closed")
-
-    logger.info("Shutting Down the WebRTC server")
+    logger.info("[Server]: Shutting down...")
     logger.remove()
 
 
@@ -50,12 +37,12 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # tighten in prod
-    allow_methods=["POST"],
+    allow_methods=["POST", "GET"],
     allow_headers=["Content-Type"],
 )
 
 
-@app.get("/", response_class=HTMLResponse, name="Home Page")
+@app.get("/", response_class=HTMLResponse)
 async def home():
     with open("assets/prime-client.html", "r") as f:
         return HTMLResponse(f.read())
@@ -72,7 +59,6 @@ async def signal(req: Request):
     pc = RTCPeerConnection(
         # RTCConfiguration(iceServers=[RTCIceServer(urls="stun:stun.l.google.com:19302")])
     )
-    pcs.add(pc)
 
     in_q = asyncio.Queue(maxsize=100)
     out_q = asyncio.Queue(maxsize=100)
@@ -101,7 +87,6 @@ async def signal(req: Request):
 
         if pc.connectionState in ("failed", "closed"):
             await pl.stop()
-            pcs.discard(pc)
 
     # process incoming audio track from client
     @pc.on("track")

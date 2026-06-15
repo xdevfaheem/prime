@@ -49,11 +49,10 @@ class CronService:
     ):
         self._response_q = response_queue
         self._text_q = text_queue
-        self.running = True
 
     async def run(self) -> None:
         logger.info("[Cron]: Started.")
-        while self.running:
+        while True:
             await asyncio.sleep(_TICK_SECONDS)
             try:
                 await self._tick()

@@ -11,3 +11,8 @@ wheels/
 logs/
 .workspace/
 models/
+
+# node shits
+node_modules/
+.npm
+.pnpm-store

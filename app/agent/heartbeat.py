@@ -39,11 +39,10 @@ class Heartbeat:
 
     def __init__(self, response_queue: asyncio.Queue):
         self._queue = response_queue
-        self.running = True
 
     async def run(self) -> None:
         logger.info("[Heartbeat]: Started.")
-        while self.running:
+        while True:
             await asyncio.sleep(_TICK_SECONDS)
             try:
                 await self._tick()

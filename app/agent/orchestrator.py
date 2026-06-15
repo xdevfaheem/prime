@@ -17,7 +17,6 @@ class Agent:
     def __init__(self, transcript_q: asyncio.Queue, barge_in: asyncio.Event):
         self.transcript_q = transcript_q
         self.barge_in = barge_in
-        self.running = True
 
         # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
         self.context = AgentContext(settings.WORKSPACE_DIR_PATH)
@@ -25,7 +24,7 @@ class Agent:
 
     async def stream(self) -> AsyncGenerator[str | None, None]:
 
-        while self.running:
+        while True:
             user_query = await self.transcript_q.get()
             self.context.add_user_message(user_query)
             iteration = 0

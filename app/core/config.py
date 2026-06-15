@@ -53,6 +53,7 @@ class AppSettings(BaseSettings):
     MODELS_DIR: str = "models"
 
     @computed_field()
+    @property
     def PIPELINE_INPUT_NUM_FRAMES(self) -> int:
         return int(
             self.PIPELINE_INPUT_SAMPLE_RATE

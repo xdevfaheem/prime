@@ -15,11 +15,10 @@ class STT:
     def __init__(self, q: asyncio.Queue[bytes]):
         self.client = AsyncSarvamAI(api_subscription_key=settings.SARVAM_API_KEY)
         self.q = q
-        self.running: bool = True
 
     async def _send_audio(self, ws: AsyncSpeechToTextStreamingSocketClient):
 
-        while self.running:
+        while True:
             chunk = await self.q.get()
             b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
             try:
@@ -52,8 +51,6 @@ class STT:
 
         finally:
             # stop audio sender task
-            self.running = False
-
             if hasattr(sarvam_ws, "_websocket") and not sarvam_ws._websocket.closed:
                 await sarvam_ws._websocket.close()
                 logger.info("[STT]: Sarvam WebSocket connection closed.")
