@@ -44,7 +44,7 @@ app.add_middleware(
 
 @app.get("/", response_class=HTMLResponse)
 async def home():
-    with open("assets/prime-client.html", "r") as f:
+    with open("assets/clients/web-client.html", "r") as f:
         return HTMLResponse(f.read())
 
 
