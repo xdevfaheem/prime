@@ -74,9 +74,6 @@ class AgentPipeline:
 
         logger.info("[Pipeline]: Starting...")
 
-        await self.turn_analyzer.load()  # load turn detection model
-        await self.enhancer.load()  # load audio enhancer model
-
         # load mcp servers (external tools) as native ones
         asyncio.create_task(self._init_mcp())
 
