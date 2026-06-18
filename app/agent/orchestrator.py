@@ -1,16 +1,13 @@
 import asyncio
 from typing import AsyncGenerator
 
-import litellm
 from loguru import logger
+from openai import OpenAI
 
 from app.agent.context import AgentContext
 from app.agent.tools.registry import ToolRegistry
 from app.core.config import settings
 from app.core.utils import _chunk_response
-
-litellm.drop_params = True
-# litellm.modify_params = True
 
 
 class Agent:
@@ -19,6 +16,9 @@ class Agent:
         self.barge_in = barge_in
 
         # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
+        self.client = OpenAI(
+            api_key=settings.LLM_API_KEY, base_url=settings.LLM_API_BASE, max_retries=3, timeout=20
+        )
         self.context = AgentContext(settings.WORKSPACE_DIR_PATH)
         self.tools = ToolRegistry()
 
@@ -27,26 +27,28 @@ class Agent:
         while True:
             user_query = await self.transcript_q.get()
             self.context.add_user_message(user_query)
-            iteration = 0
 
             # Think → (tool call → observe)* → speak
-            while iteration < settings.AGENT_MAX_ITERATION:
-                iteration += 1
-
+            while True:
                 if self.barge_in.is_set():
                     self.context.interrupt()
                     logger.info("[LLM]: Barge-in before LLM call — aborting turn.")
                     break
 
                 try:
-                    response = await litellm.acompletion(
+                    response = self.client.chat.completions.create(
                         model=settings.LLM_ID,
                         messages=self.context.get_messages(),
                         tools=self.tools.get_tool_definitions(),
                         tool_choice="auto",
-                        api_key=settings.LLM_API_KEY,
-                        api_base=settings.LLM_API_BASE,
-                        reasoning_effort=settings.LLM_REASONING_EFFORT,
+                        extra_body={
+                            "reasoning": {
+                                "enablede": True,
+                                "effort": settings.LLM_REASONING_EFFORT,
+                                "summary": "auto",
+                            },
+                            "session_id": "prime_interaction_session", # sticky session for better prompt caching
+                        },
                     )
                 except Exception as e:
                     logger.error(f"[LLM]: API error: {e}")
