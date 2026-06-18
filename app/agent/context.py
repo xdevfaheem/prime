@@ -1,6 +1,5 @@
 import getpass
 import json
-import os
 import platform
 import socket
 import time as _time
@@ -8,8 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import json_repair
 from loguru import logger
+from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
 from app.agent.tools.memory import get_all_memory
 from app.core.config import settings
@@ -18,8 +17,6 @@ from app.core.utils import _parse_frontmatter
 
 class AgentContext:
     """Load session, skills, builds the system prompt, construct message for all roles, injects runtime metadata, etc"""
-
-    BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
@@ -41,9 +38,6 @@ class AgentContext:
 
         parts = []
 
-        # sys info
-        parts.append(self._get_system_identity())
-
         # agent files
         if bootstrap := self._load_bootstrap_files():
             parts.append(bootstrap)
@@ -54,11 +48,15 @@ class AgentContext:
 
         # memories about user
         if memories := get_all_memory():
-            mem_block = (
-                "## User Memory: What you already know about this user\n"
-                + "\n".join(f"- {i + 1}. {m}" for i, m in enumerate(memories))
+            mem_block = "# Long-term Memory\n" + "\n".join(
+                f"{i + 1}. {m}" for i, m in enumerate(memories)
             )
             parts.append(mem_block)
+
+        # sys info
+        parts.append(self._get_system_identity())
+
+        parts.append("Carefully read everything thoroughly")
 
         return "\n\n---\n\n".join(parts)
 
@@ -67,41 +65,28 @@ class AgentContext:
         self.messages.append(usr_msg)
         self.append_to_session(usr_msg)
 
-    def add_assistant_message(self, message: Any):
+    def add_assistant_message(self, message: ChatCompletionMessage):
         assistant_message: dict[str, Any] = {"role": "assistant"}
 
         if message.content:
             assistant_message["content"] = message.content
 
         if message.tool_calls:
-            tool_call_dict = []
+            tool_call_dicts = [
+                {
+                    "id": tc.id,
+                    "type": "function",
+                    "function": {
+                        "name": tc.function.name,
+                        "arguments": json.dumps(tc.function.arguments, ensure_ascii=False),
+                    },
+                }
+                for tc in message.tool_calls
+            ]
+            assistant_message["tool_calls"] = tool_call_dicts
 
-            for tc in message.tool_calls:
-                args = tc.function.arguments
-                if isinstance(args, str):
-                    args = json_repair.loads(args)
-
-                tool_call_dict.append(
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.function.name,
-                            "arguments": json.dumps(args, ensure_ascii=False),
-                        },
-                    }
-                )
-            assistant_message["tool_calls"] = tool_call_dict
-
-        rc = getattr(message, "reasoning_content", None)
-        if rc is not None:
-            assistant_message["reasoning_content"] = rc
-
-        # Don't save empty assistant messages — they poison subsequent API calls
-        if not assistant_message.get("content") and not assistant_message.get(
-            "tool_calls"
-        ):
-            return
+        if message.reasoning: # send details array only if reaasoning string is present, else reasoning_details only have encrypted data...
+            assistant_message["reasoning_details"] = message.reasoning_details
 
         self.append_to_session(assistant_message)
         self.messages.append(assistant_message)
@@ -117,11 +102,11 @@ class AgentContext:
         self.messages.append(tool_result_msg)
 
     def interrupt(self):
-        self.messages[-1]["content"] += " ... [Interrupted by user]"
+        self.messages[-1]["content"] += " ... [Interrupted]"
         if self.messages[-1].get("tool_calls"):
             del self.messages[-1]["tool_calls"]
 
-    def get_messages(self) -> list[dict]:
+    def get_messages(self) -> list[dict[str, str]]:
         # can do better, summarize? compact? mem?
         return self.system_prompt + self.messages[-settings.AGENT_MAX_MESSAGES :]
 
@@ -133,30 +118,29 @@ class AgentContext:
     def _get_system_identity(self):
 
         tz = _time.strftime("%Z") or "UTC"
-        system = platform.system()
 
-        return (
-            "## System Information\n\n"
-            f"TimeZone: {tz}\n"
-            f"OS: {'macOS' if system == 'Darwin' else system}\n"
-            f"Arch: {platform.machine()}\n"
-            f"Python: {platform.python_version()}\n\n"
-            f"Host: {socket.gethostname()}\n"
-            f"User: {getpass.getuser()}\n"
-            f"CWD: {os.getcwd()}"
-        )
+        return f"""# System Information
+
+OS: Void Linux
+TimeZone: {tz}
+Machine Arch: {platform.machine()}
+Python: {platform.python_version()}
+Host: {socket.gethostname()}
+User: {getpass.getuser()}
+Workspace Path: {settings.WORKSPACE_DIR_PATH.resolve()}
+"""
 
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
         parts = []
 
-        for filename in self.BOOTSTRAP_FILES:
+        for filename in ["SOUL.md", "USER.md", "AGENTS.md"]:
             file_path = self.workspace / filename
             if file_path.exists():
                 content = file_path.read_text(encoding="utf-8")
-                parts.append(f"## {filename}\n\n{content}")
+                parts.append(f"# {filename}\n\n{content}")
 
-        return "\n\n".join(parts) if parts else ""
+        return "\n\n".join(parts)
 
     def _load_session(self) -> list[dict]:
         """Load conversation history"""
@@ -207,23 +191,27 @@ class AgentContext:
                 logger.warning(
                     f"[Skills]: '{item.name}' has no description in frontmatter"
                 )
-            skills.append(
-                f"Name: {name}\nDescription: {description}\nLocation: {skill_md.resolve()}\n"
-            )
+
+            skills.append(f"""
+  <skill>
+   <name>{name}</name>
+   <description>{description}</description>
+   <location>{skill_md.resolve()}</location>
+  </skill>""")
 
         if skills:
             logger.info(f"[Skills]: {len(skills)} skill(s) found.")
-            return "\n".join(
-                [
-                    "## Available Skills",
-                    "The following skills provide specialized instructions for specific tasks."
-                    "When a task matches a skill's description, use your file-read tool to load the SKILL.md"
-                    "at the listed location and carefully read it thoroughly before proceeding and follow the instruction properly"
-                    "When a skill references relative paths, resolve them against the skill's"
-                    "directory (the parent of SKILL.md) and use absolute paths in tool calls.",
-                ]
-                + skills
-            )
+            skills_str = f"<available_skills>{'\n'.join(skills)}</available_skills>"
+            return f"""# Skills
+
+The following skills provide specialized instructions for specific tasks.
+When a task matches a skill's description, use your file-read tool to load
+the SKILL.md at the listed location before proceeding.
+When a skill references relative paths, resolve them against the skill's
+directory (the parent of SKILL.md) and use absolute paths in tool calls.
+
+{skills_str}
+"""
         else:
             return ""
 

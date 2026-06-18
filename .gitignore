@@ -9,8 +9,8 @@ wheels/
 .venv
 .env
 logs/
-.workspace/
 models/
+.workspace/
 
 # node shits
 node_modules/

@@ -17,7 +17,7 @@ class AppSettings(BaseSettings):
     LLM_ID: str
     LLM_API_KEY: str
     LLM_API_BASE: None | str = None
-    LLM_REASONING_EFFORT: None | str = None
+    LLM_REASONING_EFFORT: str = "none"
 
     SOURCE_LANG: str
     TARGET_LANG: str
@@ -34,7 +34,6 @@ class AppSettings(BaseSettings):
     TAVILY_API_KEY: str
     AIC_API_KEY: str
 
-    AGENT_MAX_ITERATION: int
     AGENT_MAX_MESSAGES: int
 
     # vad params, see docs.ai-coustics.com/guides/voice-activity-detection#vad-parameters
