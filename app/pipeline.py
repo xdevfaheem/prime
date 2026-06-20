@@ -5,8 +5,6 @@ import sys
 import numpy as np
 from loguru import logger
 
-from app.agent.cron import CronService
-from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
 from app.core.utils import (
     _make_task_guard,
@@ -50,8 +48,6 @@ class AgentPipeline:
         self.stt = STT(self.enhanced_audio_q)
         self.agent = Agent(self.transcript_q, self.barge_in)
         self.tts = TTS(self.response_q)
-        self.heartbeat = Heartbeat(self.transcript_q)
-        self.cron = CronService(self.response_q, self.transcript_q)
 
         self.agent_track: AgentAudioTrack | None = None
         self.tasks: list[asyncio.Task] = []
@@ -82,8 +78,6 @@ class AgentPipeline:
             ("stt_loop", self.stt_loop()),
             ("agent_loop", self.agent_loop()),
             ("tts_loop", self.tts_loop()),
-            ("heartbeat", self.heartbeat.run()),
-            ("cron", self.cron.run()),
         ]:
             t = asyncio.create_task(coro, name=name)
             t.add_done_callback(_make_task_guard(name))
