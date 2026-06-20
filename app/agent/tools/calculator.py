@@ -59,13 +59,6 @@ def _safe_eval(node: ast.AST) -> float:
 
 
 class CalculatorTool(Tool):
-    """Calculator: safe arithmetic and math expression evaluator.
-
-    Uses Python's ast module to parse and evaluate expressions without eval(),
-    so no arbitrary code execution is possible.
-    Supports: +, -, *, /, //, **, %, parentheses, and common math functions.
-    """
-
     name = "calculate"
     description = (
         "Evaluate a mathematical expression. Use for arithmetic, unit conversions, "

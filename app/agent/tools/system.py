@@ -1,5 +1,3 @@
-"""System tools: datetime, system info, open URL, run shell commands."""
-
 from __future__ import annotations
 
 import asyncio
@@ -68,7 +66,6 @@ class RunCommandTool(Tool):
         },
         "required": ["command"],
     }
-    filler_phrase = "Running that now."
 
     async def execute(self, params: dict[str, Any]) -> str:
         command: str = params["command"]

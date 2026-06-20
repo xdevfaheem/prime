@@ -27,7 +27,6 @@ class StoreMemoryTool(Tool):
         },
         "required": ["content"],
     }
-    filler_phrase = "Let me store this.."
 
     async def execute(self, params: dict[str, Any]):
         content = params["content"]
@@ -63,7 +62,6 @@ class RecallMemoryTool(Tool):
         },
         "required": ["query"],
     }
-    filler_phrase = "Let me try recalling from memory"
 
     async def execute(self, params: dict[str, Any]):
         query = params["query"]

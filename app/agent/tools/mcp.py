@@ -60,7 +60,7 @@ class MCPTool(Tool):
             return f"MCP tool failed: {e}"
 
 
-class MCPBridge:
+class MCPClient:
     """Connects to MCP servers (stdio/sse/http) and exposes their tools.
     Sessions are kept alive for the process lifetime via AsyncExitStack.
     """
@@ -70,15 +70,14 @@ class MCPBridge:
     def __init__(self, config_path: Path):
         self._configs = self._load_config(config_path)
         self._stack = AsyncExitStack()
-        self._tools: list[MCPTool] = []
 
-    async def connect(self) -> None:
+    async def connect_load_tools(self) -> list[Tool]:
+        mcp_tools = []
         await self._stack.__aenter__()
 
         logger.info("[MCP]: Loading...")
 
         for name, cfg in self._configs.items():
-            logger.info(f"[MCP]: Loading tools from '{name}' server")
 
             try:
                 if cfg.get("command"):
@@ -122,11 +121,9 @@ class MCPBridge:
 
                 for tool_info in result.tools:
                     tool = MCPTool(name, tool_info, session)
-                    self._tools.append(tool)
+                    mcp_tools.append(tool)
 
-                logger.info(
-                    f"[MCP]: Registered {len(result.tools)} tool(s) from '{name}' server."
-                )
+                logger.info(f"[MCP]: Loaded {len(result.tools)} tools from '{name}' server")
 
             except Exception as e:
                 logger.error(
@@ -134,9 +131,7 @@ class MCPBridge:
                 )
 
         logger.info("[MCP]: Loaded")
-
-    def get_tools(self) -> list[MCPTool]:
-        return self._tools
+        return mcp_tools
 
     async def close(self) -> None:
         await self._stack.aclose()

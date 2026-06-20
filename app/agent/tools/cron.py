@@ -96,7 +96,6 @@ class ListCronJobsTool(Tool):
     name = "list_cron_jobs"
     description = "List all scheduled cron jobs."
     parameters = {"type": "object", "properties": {}, "required": []}
-    filler_phrase = None
 
     async def execute(self, params: dict[str, Any]) -> str:
         jobs = _load_jobs()
@@ -127,7 +126,6 @@ class RemoveCronJobTool(Tool):
         "required": ["job_id"],
     }
     filler_phrase = None
-
     async def execute(self, params: dict[str, Any]) -> str:
         job_id: str = params["job_id"]
         jobs = _load_jobs()

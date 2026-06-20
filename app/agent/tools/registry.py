@@ -1,56 +1,28 @@
-import importlib
 import json
-import pkgutil
-from typing import Any
 
+import json_repair
 from loguru import logger
 
-import app.agent.tools
+import app.agent.tools  # noqa: F401
 from app.agent.tools.base import Tool
 
 
 class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, Tool] = {}
-        self._load_native_tools()
         self._HINT = "\n\n[Analyze the error above and try a different approach.]"
 
-    def _load_native_tools(self) -> None:
-        """Import all modules under app.agent.tools.* to trigger subclass registration."""
-
-        for _, module_name, _ in pkgutil.iter_modules(app.agent.tools.__path__):
-            if module_name in ("base", "registry", "mcp", "shutdown"):
-                continue
-            try:
-                importlib.import_module(f"app.agent.tools.{module_name}")
-            except Exception as e:
-                logger.warning(
-                    f"[Tool Registry]: Failed to import tools.{module_name}: {e}"
-                )
-
         for cls in Tool.__subclasses__():
-            if cls.__name__ in ("MCPTool", "ShutdownTool"):
-                continue  # it would loaded separately if any
-            try:
-                instance = cls()
-                self._tools[instance.name] = instance
-                logger.debug(f"[Tool Registry]: Loaded native tool: '{instance.name}'")
-            except Exception as e:
-                logger.warning(f"[Tool Registry]: Failed to load {cls.__name__}: {e}")
+            if cls.__name__ in ("MCPTool"):
+                continue
+            instance = cls()
+            self._tools[instance.name] = instance
+            logger.debug(f"[Tool Registry]: Loaded native tool: '{instance.name}'")
 
     def load_external_tools(self, tools: list[Tool]):
-        """Load any external tools at runtime"""
         for t in tools:
-            self.register(t)
-
-    def register(self, tool: Tool) -> None:
-        """Register a tool at runtime."""
-        self._tools[tool.name] = tool
-        logger.debug(f"[Tool Registry]: Loaded external tool: '{tool.name}'")
-
-    def get(self, name: str) -> Tool | None:
-        """Get a tool by name."""
-        return self._tools.get(name)
+            self._tools[t.name] = t
+            logger.debug(f"[Tool Registry]: Loaded external tool: '{t.name}'")
 
     async def execute(self, name: str, args: str) -> str:
         """Execute a tool by name with given parameters."""
@@ -63,7 +35,7 @@ class ToolRegistry:
             )
 
         try:
-            params: dict[str, Any] = json.loads(args)
+            params = json_repair.loads(args)
         except json.JSONDecodeError as e:
             return (
                 f"Error: Invalid parameters for tool '{name}'. Encountered json.JSONDecodeError: {e}"
@@ -88,5 +60,5 @@ class ToolRegistry:
         """Get list of registered tool names."""
         return list(self._tools.keys())
 
-    def get_tool_definitions(self):
+    def get_definitions(self):
         return [tool.to_schema() for tool in self._tools.values()]

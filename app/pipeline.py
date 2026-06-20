@@ -8,7 +8,7 @@ from loguru import logger
 from app.agent.cron import CronService
 from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
-from app.agent.tools.mcp import MCPBridge
+from app.agent.tools.mcp import MCPClient
 from app.core.config import settings
 from app.core.utils import (
     _make_task_guard,
@@ -29,13 +29,10 @@ class AgentState(enum.Enum):
 class AgentPipeline:
     def __init__(
         self,
-        in_q: asyncio.Queue[np.ndarray],
-        out_q: asyncio.Queue[bytes],
-        agent_track: AgentAudioTrack,
     ):
 
-        self.raw_audio_in_q = in_q
-        self.raw_audio_out_q = out_q
+        self.raw_audio_in_q: asyncio.Queue[np.ndarray] = asyncio.Queue(maxsize=100)
+        self.raw_audio_out_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=100)
 
         self.enhanced_audio_q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
         self.transcript_q: asyncio.Queue[str] = asyncio.Queue(maxsize=50)
@@ -58,24 +55,36 @@ class AgentPipeline:
         self.heartbeat = Heartbeat(self.transcript_q)
         self.cron = CronService(self.response_q, self.transcript_q)
 
-        self.mcp = MCPBridge(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
+        self.mcp = MCPClient(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
 
-        self.agent_track = agent_track
+        self.agent_track: AgentAudioTrack | None = None
         self.tasks: list[asyncio.Task] = []
         self.running = False
         self.last_vad_signal = False
         self.turn_complete: bool = False
 
-    async def start(self):
+    async def startup(self):
+        # all things on startup
+
+        await self.enhancer.load()
+        await self.turn_analyzer.load()
+
+        try:
+            mcp_tools = await self.mcp.connect_load_tools()
+            self.agent.tools.load_external_tools(mcp_tools)
+            logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
+
+        except Exception as e:
+            logger.error(f"MCP init failed: {e}")
+
+    async def start_session(self, agent_track: AgentAudioTrack):
 
         if self.running:
             return
         self.running = True
+        self.agent_track = agent_track
 
         logger.info("[Pipeline]: Starting...")
-
-        # load mcp servers (external tools) as native ones
-        asyncio.create_task(self._init_mcp())
 
         for name, coro in [
             ("enhancer_loop", self.enhancer_loop()),
@@ -93,7 +102,7 @@ class AgentPipeline:
         self.response_q.put_nowait("System Initiated. Call me if needed.")
         logger.info("[Pipeline]: Started")
 
-    async def stop(self):
+    async def stop_session(self):
         if not self.running:
             return
         self.running = False
@@ -106,18 +115,24 @@ class AgentPipeline:
         await asyncio.gather(*self.tasks, return_exceptions=True)
         self.tasks.clear()
 
-        await self.mcp.close()
+        self._drain_queues()
+        self.agent_track = None
         logger.info("[Pipeline]: Stopped")
 
-    async def _init_mcp(self):
-        try:
-            await self.mcp.connect()
-            if mcp_tools := self.mcp.get_tools():
-                self.agent.tools.load_external_tools(mcp_tools)
-            logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
+    async def shutdown(self):
+        # all things on shutdown
+        await self.mcp.close()
 
-        except Exception as e:
-            logger.error(f"MCP init failed: {e}")
+    def _drain_queues(self):
+        for q in (
+            self.raw_audio_in_q,
+            self.raw_audio_out_q,
+            self.enhanced_audio_q,
+            self.transcript_q,
+            self.response_q,
+        ):
+            while not q.empty():
+                q.get_nowait()
 
     def _transition_state(self, new_state: AgentState):
         caller_name = sys._getframe(1).f_code.co_name

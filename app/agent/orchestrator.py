@@ -15,10 +15,12 @@ class Agent:
         self.transcript_q = transcript_q
         self.barge_in = barge_in
 
-        # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
+        # openai + openai-compatible providers client
         self.client = OpenAI(
             api_key=settings.LLM_API_KEY, base_url=settings.LLM_API_BASE, max_retries=3, timeout=20
         )
+
+        # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
         self.context = AgentContext(settings.WORKSPACE_DIR_PATH)
         self.tools = ToolRegistry()
 
@@ -39,7 +41,7 @@ class Agent:
                     response = self.client.chat.completions.create(
                         model=settings.LLM_ID,
                         messages=self.context.get_messages(),
-                        tools=self.tools.get_tool_definitions(),
+                        tools=self.tools.get_definitions(),
                         tool_choice="auto",
                         extra_body={
                             "reasoning": {

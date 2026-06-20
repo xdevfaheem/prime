@@ -15,16 +15,19 @@ from app.core.config import settings
 from app.pipeline import AgentPipeline
 from app.transport import AgentAudioTrack
 
-
 @asynccontextmanager
 async def lifespan_func(app: FastAPI):
 
     logging.setup()
     logger.info("[Server]: Starting up...")
 
+    app.state.pipeline = AgentPipeline()
+    await app.state.pipeline.startup()
+
     yield
 
     logger.info("[Server]: Shutting down...")
+    await app.state.pipeline.shutdown()
     logger.remove()
 
 
@@ -60,15 +63,11 @@ async def signal(req: Request):
         # RTCConfiguration(iceServers=[RTCIceServer(urls="stun:stun.l.google.com:19302")])
     )
 
-    in_q = asyncio.Queue(maxsize=100)
-    out_q = asyncio.Queue(maxsize=100)
+    pl: AgentPipeline = req.app.state.pipeline
 
     # outgoing audio (server -> client)
-    agent_track = AgentAudioTrack(out_q)
+    agent_track = AgentAudioTrack(pl.raw_audio_out_q)
     pc.addTrack(agent_track)
-
-    # pipeline initialization
-    pl = AgentPipeline(in_q, out_q, agent_track)
 
     ice_complete = asyncio.Event()
 
@@ -83,10 +82,10 @@ async def signal(req: Request):
         logger.info(f"Connection State: {pc.connectionState}")
 
         if pc.connectionState == "connecting":
-            await pl.start()
+            await pl.start_session(agent_track)
 
         if pc.connectionState in ("failed", "closed"):
-            await pl.stop()
+            await pl.stop_session()
 
     # process incoming audio track from client
     @pc.on("track")
@@ -108,7 +107,7 @@ async def signal(req: Request):
                 for f in resampler.resample(frame):
                     pcm_array = f.to_ndarray()  # (1, 320)
                     samples = pcm_array.astype(np.float32) / 32768.0
-                    await in_q.put(samples)
+                    await pl.raw_audio_in_q.put(samples)
 
         except MediaStreamError:
             logger.info("Track recv loop ended (client closed track)")

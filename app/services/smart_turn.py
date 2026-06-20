@@ -1,21 +1,3 @@
-"""
-SmartTurn end-of-turn analyzer.
-
-Wraps the pipecat-ai/smart-turn ONNX model v3.
-Predicts whether a user's speech segment represents a complete utterance.
-
-Model + weights: https://huggingface.co/pipecat-ai/smart-turn
-    Download: smart-turn-v3.1.onnx  →  settings.MODELS_DIR_PATH / "smart_turn" / "smart-turn-v3.1.onnx"
-
-Input:  16 kHz mono PCM int16 bytes  (same sample rate as the rest of JARVIS)
-Output: (is_complete: bool, probability: float)
-
-Usage:
-    analyzer = SmartTurnAnalyzer(settings.MODELS_DIR_PATH / "smart_turn" / "smart-turn-v3.1.onnx")
-    analyzer.load()                          # once, at startup
-    complete, prob = await analyzer.analyze(pcm_bytes)
-"""
-
 import asyncio
 
 import numpy as np
@@ -28,11 +10,16 @@ from app.core.config import settings
 _MAX_SECONDS = 8  # model supports up to 8 s of context
 _SAMPLE_RATE = settings.PIPELINE_INPUT_SAMPLE_RATE
 
-MODEL_DIR = settings.MODELS_DIR_PATH / "smart_turn" / "smart-turn-v3.2-cpu.onnx"
+MODEL_PATH = settings.MODELS_DIR_PATH / "smart_turn" / "smart-turn-v3.2-cpu.onnx"
 
 
 class SmartTurnAnalyzer:
-    def __init__(self):
+
+    async def load(self) -> None:
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._load)
+                                        
+    def _load(self) -> None:
         logger.info("[SmartTurn]: Loading...")
 
         opts = ort.SessionOptions()
@@ -40,7 +27,7 @@ class SmartTurnAnalyzer:
         opts.inter_op_num_threads = 1
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
-        self._session = ort.InferenceSession(MODEL_DIR, sess_options=opts)
+        self._session = ort.InferenceSession(MODEL_PATH, sess_options=opts)
         self._extractor = WhisperFeatureExtractor(chunk_length=_MAX_SECONDS)
 
         logger.info("[SmartTurn]: Loaded")

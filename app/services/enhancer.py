@@ -1,5 +1,3 @@
-"""Real-time speech enhancement + VAD using the ai-coustics SDK."""
-
 import asyncio
 
 import aic_sdk as aic
@@ -8,18 +6,15 @@ from loguru import logger
 
 from app.core.config import settings
 
-MODEL_ID = "quail-vf-2.1-s-16khz"
 MODEL_DIR = settings.MODELS_DIR_PATH / "aic"
-MODEL_DIR.parent.mkdir(exist_ok=True)
-
 
 class SpeechEnhancer:
     def __init__(self, q: asyncio.Queue[np.ndarray]):
-
         self.q = q
 
+    async def load(self):
         logger.info("[Enhancer]: Loading...")
-        model_path = aic.Model.download(MODEL_ID, str(MODEL_DIR))
+        model_path = await aic.Model.download_async(settings.AIC_MODEL_ID, MODEL_DIR)
         model = aic.Model.from_file(model_path)
 
         # Mono microphone → 1 channel
@@ -31,9 +26,8 @@ class SpeechEnhancer:
             allow_variable_frames=True,
         )
 
-        self.processor = aic.ProcessorAsync(
-            model, settings.AIC_API_KEY, processor_config
-        )
+        self.processor = aic.ProcessorAsync(model, settings.AIC_API_KEY)
+        await self.processor.initialize_async(processor_config)
 
         proc_ctx = self.processor.get_processor_context()
         proc_ctx.set_parameter(

@@ -21,18 +21,15 @@ class AgentContext:
     def __init__(self, workspace: Path):
         self.workspace = workspace
 
-        self.session_path = workspace / "sessions" / f"{settings.USER_ID}_session.jsonl"
         self.skills_dir = workspace / "skills"
 
         # global system prompt
         self.system_prompt = [
             {"role": "system", "content": self._build_system_prompt()}
         ]
-        print(self.system_prompt[0]["content"])
 
         # initiate conversation history
-        self.messages = []
-        self.messages.extend(self._load_session())
+        self.messages: list[dict[str, Any]] = []
 
     def _build_system_prompt(self) -> str:
 
@@ -63,7 +60,6 @@ class AgentContext:
     def add_user_message(self, user_query: str):
         usr_msg = {"role": "user", "content": self.inject_runtime_context(user_query)}
         self.messages.append(usr_msg)
-        self.append_to_session(usr_msg)
 
     def add_assistant_message(self, message: ChatCompletionMessage):
         assistant_message: dict[str, Any] = {"role": "assistant"}
@@ -78,28 +74,30 @@ class AgentContext:
                     "type": "function",
                     "function": {
                         "name": tc.function.name,
-                        "arguments": json.dumps(tc.function.arguments, ensure_ascii=False),
+                        "arguments": json.dumps(
+                            tc.function.arguments, ensure_ascii=False
+                        ),
                     },
                 }
                 for tc in message.tool_calls
             ]
             assistant_message["tool_calls"] = tool_call_dicts
 
-        if message.reasoning: # send details array only if reaasoning string is present, else reasoning_details only have encrypted data...
+        if message.reasoning:
+            # send details array only if reaasoning string is present, else reasoning_details only have encrypted data...
             assistant_message["reasoning_details"] = message.reasoning_details
 
-        self.append_to_session(assistant_message)
         self.messages.append(assistant_message)
 
     def add_tool_result(self, tool_call_id: str, tool_name: str, result: str):
-        tool_result_msg = {
-            "role": "tool",
-            "tool_call_id": tool_call_id,
-            "name": tool_name,
-            "content": result,
-        }
-        self.append_to_session(tool_result_msg)
-        self.messages.append(tool_result_msg)
+        self.messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "name": tool_name,
+                "content": result,
+            }
+        )
 
     def interrupt(self):
         self.messages[-1]["content"] += " ... [Interrupted]"
@@ -113,7 +111,7 @@ class AgentContext:
     def inject_runtime_context(self, user_text: str) -> str:
         # maybe add more usefull current/runtime context
         now = datetime.now().strftime("%A %B %d %Y, %I:%M %p")
-        return f"[{now}]\n{user_text}"  # better formatting?
+        return f"[{now}]\n{user_text}"  # TODO: better formatting?
 
     def _get_system_identity(self):
 
@@ -142,29 +140,6 @@ Workspace Path: {settings.WORKSPACE_DIR_PATH.resolve()}
 
         return "\n\n".join(parts)
 
-    def _load_session(self) -> list[dict]:
-        """Load conversation history"""
-        if not self.session_path.exists():
-            return []
-
-        messages: list[dict] = []
-        with self.session_path.open() as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    messages.append(json.loads(line))
-                except json.JSONDecodeError:
-                    logger.warning("[Session]: Skipping corrupt line")
-
-        # bound in-memory history; disk retains full history
-        if len(messages) > settings.AGENT_MAX_MESSAGES:
-            messages = messages[-settings.AGENT_MAX_MESSAGES :]
-
-        logger.info(f"[Session]: Loaded {len(messages)} messages")
-        return messages
-
     def _load_skills_section(self) -> str:
         if not self.skills_dir.exists():
             return ""
@@ -192,6 +167,7 @@ Workspace Path: {settings.WORKSPACE_DIR_PATH.resolve()}
                     f"[Skills]: '{item.name}' has no description in frontmatter"
                 )
 
+            # https://agentskills.io/client-implementation/adding-skills-support#building-the-skill-catalog
             skills.append(f"""
   <skill>
    <name>{name}</name>
@@ -214,7 +190,3 @@ directory (the parent of SKILL.md) and use absolute paths in tool calls.
 """
         else:
             return ""
-
-    def append_to_session(self, msg: dict) -> None:
-        with self.session_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(msg) + "\n")

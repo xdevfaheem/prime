@@ -14,6 +14,8 @@ class AppSettings(BaseSettings):
 
     USER_ID: str = "prime_user"
 
+    AIC_MODEL_ID: str
+
     LLM_ID: str
     LLM_API_KEY: str
     LLM_API_BASE: None | str = None
