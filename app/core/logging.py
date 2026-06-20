@@ -10,10 +10,10 @@ def setup():
 
     logger.remove()
 
-    # Console output
+    # console output
     logger.add(
         sys.stdout,
-        level="DEBUG",
+        level="INFO",
         enqueue=True,
         format="<green>{time:DD-MM-YYYY HH:mm:ss}</green> | "
         "<level>{level}</level> | "
@@ -21,13 +21,11 @@ def setup():
         "- <level>{message}</level>",
     )
 
-    # File logging
+    # file logging
     logger.add(
-        settings.LOGS_DIR_PATH / "app.log",
+        settings.LOGS_DIR_PATH / "{time:DD-MM-YYYY}.log",
         level="DEBUG",
         enqueue=True,
-        rotation="10 MB",
-        retention="14 days",
-        compression="zip",
-        format="{time:DD-MM-YYYY HH:mm:ss} | {level} | {message}",
+        retention="15 days",
+        format="{time:HH:mm:ss} | {level} | {message}",
     )
