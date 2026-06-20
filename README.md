@@ -13,7 +13,7 @@ Prime is a voice-native, always-on personal assistant system that runs entirely 
 Client - browser / ESP32 / test_client.py
    │  raw PCM / WebRTC
    ▼
-Server - signalling, peer lifecycle, pipeline start/stop)
+Server - signalling, lifecycle (startup/shutdown), session start_session/stop_session)
    │
    ▼
 AgentPipeline
@@ -24,9 +24,7 @@ AgentPipeline
    ├─ Agent                 transcript → LLM stream + tool execution
    │    ├─ AgentContext     system prompt, message history, session
    │    ├─ ToolRegistry     auto-discovery + validation + execution
-   │    ├─ Heartbeat        one-shot reminder polling (15s tick)
-   │    └─ CronService      recurring job scheduling (30s tick)
-   ├─ TTS                   text chunks → PCM audio                          
+   ├─ TextToSpeech			text chunks → PCM audio                          
    │
    ▼
 AgentAudioTrack - pcm → rtp packets → client (with 20ms pacing)
@@ -50,7 +48,7 @@ Three [parameters](https://docs.ai-coustics.com/guides/voice-activity-detection#
 
 The enhancer yields `(float32_array, vad_bool)` per chunk. The float32 array flows into the turn buffer for SmartTurn; it's separately clipped, cast to int16, and forwarded to STT.
 
-### STT
+### SpeechToText
 
 Sarvam `saaras:v3` handles transcription over a persistent WebSocket. Its own VAD signals are disabled, the enhancer owns that. The STT loop receives transcript strings and accumulates them into `full_user_query` *ONLY* when the pipeline is in `LISTENING` state. Transcripts that arrive during `RESPONDING` are silently discarded.
 
@@ -72,50 +70,27 @@ There's one subtle correctness detail: when a barge-in mid-tool-chain is detecte
 
 ## Agent
 
-The agent is a `while True` ReAct loop over litellm. On each user turn it reflects on user request, handles tool calls, observes results, and repeats until `finish_reason == "stop"` or it hits the max iteration limit.
+The agent is a `while True` ReAct loop over litellm. On each user turn it reflects on user request, handles tool calls, observes results, and repeats until `finish_reason == "stop"`.
 
 ### Context
 
 `AgentContext` builds and maintains the full message list:
 
-- **System prompt** is constructed once at startup from several sources: a runtime identity block (OS, hostname, current time, timezone), a set of bootstrap markdown files (`AGENTS.md`, `SOUL.md`, `USER.md`, `TOOLS.md`, `IDENTITY.md`) loaded from the workspace, a skills index, and a user memory block fetched from `mem0` at startup.
-- **User messages** are wrapped with a timestamp before being added, as part of runtime context, which can be later extended.
+- **System prompt** is constructed once at startup from several sources: a runtime identity block (OS, hostname, timezone), a set of bootstrap markdown files (`AGENTS.md`, `USER.md`, `IDENTITY.md`) loaded from the workspace, skills section, and a user memory block fetched from `mem0` at startup.
+- **User messages** are wrapped with a timestamp before being added, as part of runtime context, which I suppose should be later extended.
 - **Tool call/result pairs** are appended correctly as the agent executes.
-- **Session persistence** is append-only JSONL, each message written immediately, so nothing is lost on crash.
+- **Session persistence** via in-memory messages throughout system's lifetime, once initiated and recycled throughout.
 - Context window is bounded: only the last N messages are sent to the LLM per turn.
 
 ### Tools
 
-`ToolRegistry` auto-discovers all `Tool` subclasses under `app.agent.tools.*` at startup via `pkgutil.iter_modules`. Each tool defines its name, description, and JSON Schema parameters. The registry handles schema-driven type casting (so the LLM passing `"true"` for a boolean doesn't break things) and parameter validation before execution.
+`ToolRegistry` loads both native tools and as well as external tools from connected MCP servers. Each tool defines its name, description, and JSON Schema parameters. The registry handles schema-driven type casting (so the LLM passing `"true"` for a boolean doesn't break things) and parameter validation before execution.
 
-Native tools:
-
-| Tool | What it does |
-|---|---|
-| `web_search` | Tavily search |
-| `store_memory` / `recall_memory` | mem0 long-term memory |
-| `set_reminder` | One-shot reminder (fires via Heartbeat) |
-| `add_cron_job` / `list_cron_jobs` / `remove_cron_job` | Recurring scheduled jobs |
-| `calculator` | AST-based safe eval |
-| `read_file` / `write_file` | Sandboxed workspace filesystem |
-| `get_weather` | Open-Meteo |
-More to be added...
-
-External tools are injected at startup via two bridges:
-
-**MCP Bridge**: connects to any MCP servers declared in `workspace/mcp_servers.json`, wraps their tools as native `Tool` instances, and registers them before the agent loop starts.
-
-**Composio Bridge**: fetches OpenAI-style tool schemas from Composio for a declared list of toolkit slugs, wraps each as a `ComposioTool`, and executes via `composio.tools.execute()` directly. No provider LLM in the tool execution path.
+**MCP Client**: connects to any MCP servers declared in `workspace/mcp_servers.json`, wraps their tools as native `Tool` instances, and registers them on startup.
 
 ### Skills
 
-A skill is a directory under `workspace/skills/` containing a `SKILL.md` file. At startup the `SkillsLoader` scans the directory and injects a skills index into the system prompt. The agent reads individual `SKILL.md` files lazily via `read_file` when it decides to use one, keeping the system prompt lean regardless of how many skills are installed.
-
-### Scheduling
-
-**Heartbeat** polls `workspace/reminders.json` every 15 seconds for one-shot reminders set via `set_reminder`. Due reminders are procesed by agent (coz heartbeat pushes to agent's transcript q), which captures due and remind the user accordingly and removed from disk.
-
-**CronService** polls `workspace/cron_jobs.json` every 30 seconds. Jobs can fire in two modes: `speak` (message goes straight to TTS) or `query` (message goes into the agent's transcript queue, to be processed user request). Supports both `interval_seconds` and `at_time` (with optional `weekdays` filter).
+A skill is a directory under `workspace/skills/` containing a set of [AgentSkills](agentskills.io/). Skill catalog was built during system prompt construction and appended to it as a separate section. The agent reads individual skills, dynamically/lazily via, when it decides to use one, keeping the system prompt lean regardless of how many skills are installed.
 
 ---
 
@@ -154,7 +129,7 @@ The track also exposes a `playback_done` event, which the pipeline waits on afte
 | LLM | litellm |
 | TTS | Smallest AI Lightning |
 | Memory | mem0 |
-| External tools | Composio, MCP |
+| External tools | MCP |
 | Server | FastAPI + uvicorn |
 
 ---
