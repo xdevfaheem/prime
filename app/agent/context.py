@@ -20,18 +20,16 @@ class AgentContext:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-
         self.skills_dir = workspace / "skills"
+        self.system_prompt: list[dict[str, str]] = []  # gloabal system instruction
+        self.messages: list[dict[str, Any]] = []  # lifetime's converstaion history
 
-        # global system prompt
+    async def load(self):
         self.system_prompt = [
-            {"role": "system", "content": self._build_system_prompt()}
+            {"role": "system", "content": await self._build_system_prompt()}
         ]
 
-        # initiate conversation history
-        self.messages: list[dict[str, Any]] = []
-
-    def _build_system_prompt(self) -> str:
+    async def _build_system_prompt(self) -> str:
 
         parts = []
 
@@ -44,7 +42,7 @@ class AgentContext:
             parts.append(skills)
 
         # memories about user
-        if memories := get_all_memory():
+        if memories := await get_all_memory():
             mem_block = "# Long-term Memory\n" + "\n".join(
                 f"{i + 1}. {m}" for i, m in enumerate(memories)
             )

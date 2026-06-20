@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from typing import AsyncGenerator
 
 from loguru import logger
@@ -14,10 +15,13 @@ class Agent:
     def __init__(self, transcript_q: asyncio.Queue, barge_in: asyncio.Event):
         self.transcript_q = transcript_q
         self.barge_in = barge_in
-
+        self.session_id = f"prime_session_{uuid.uuid1()}"
         # openai + openai-compatible providers client
         self.client = OpenAI(
-            api_key=settings.LLM_API_KEY, base_url=settings.LLM_API_BASE, max_retries=3, timeout=20
+            api_key=settings.LLM_API_KEY,
+            base_url=settings.LLM_API_BASE,
+            max_retries=3,
+            timeout=20,
         )
 
         # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
@@ -49,7 +53,7 @@ class Agent:
                                 "effort": settings.LLM_REASONING_EFFORT,
                                 "summary": "auto",
                             },
-                            "session_id": "prime_interaction_session", # sticky session for better prompt caching
+                            "session_id": self.session_id,  # sticky session for better prompt caching
                         },
                     )
                 except Exception as e:

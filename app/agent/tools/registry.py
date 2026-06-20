@@ -3,26 +3,49 @@ import json
 import json_repair
 from loguru import logger
 
-import app.agent.tools  # noqa: F401
 from app.agent.tools.base import Tool
+from app.agent.tools.calculator import CalculatorTool
+from app.agent.tools.mcp import MCPClient
+from app.agent.tools.memory import RecallMemoryTool, StoreMemoryTool
+from app.agent.tools.system import RunCommandTool, SystemInfoTool
+from app.core.config import settings
+
+NATIVE_TOOLS: list[Tool] = [
+    CalculatorTool(),
+    StoreMemoryTool(),
+    RecallMemoryTool(),
+    SystemInfoTool(),
+    RunCommandTool(),
+]
 
 
 class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, Tool] = {}
         self._HINT = "\n\n[Analyze the error above and try a different approach.]"
+        self._mcp = MCPClient(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
 
-        for cls in Tool.__subclasses__():
-            if cls.__name__ in ("MCPTool"):
-                continue
-            instance = cls()
-            self._tools[instance.name] = instance
-            logger.debug(f"[Tool Registry]: Loaded native tool: '{instance.name}'")
+    async def load(self):
 
-    def load_external_tools(self, tools: list[Tool]):
-        for t in tools:
+        # load native tools
+        for t in NATIVE_TOOLS:
             self._tools[t.name] = t
-            logger.debug(f"[Tool Registry]: Loaded external tool: '{t.name}'")
+        logger.debug(f"[Tool Registry]: Loaded {len(NATIVE_TOOLS)} native tools")
+
+        # load external tools
+        try:
+            for t in await self._mcp.connect_load_tools():
+                self._tools[t.name] = t
+            logger.debug(
+                f"[Tool Registry]: Loaded {len(self._tools) - len(NATIVE_TOOLS)} external tools"
+            )
+        except Exception as e:
+            logger.error(f"[Tool Registry]: MCP init failed: {e}")
+
+        self._definitions = [t.to_schema() for t in self._tools.values()]
+
+    async def close(self):
+        await self._mcp.close()
 
     async def execute(self, name: str, args: str) -> str:
         """Execute a tool by name with given parameters."""
@@ -61,4 +84,4 @@ class ToolRegistry:
         return list(self._tools.keys())
 
     def get_definitions(self):
-        return [tool.to_schema() for tool in self._tools.values()]
+        return self._definitions

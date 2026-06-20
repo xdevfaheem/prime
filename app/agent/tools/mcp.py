@@ -74,11 +74,7 @@ class MCPClient:
     async def connect_load_tools(self) -> list[Tool]:
         mcp_tools = []
         await self._stack.__aenter__()
-
-        logger.info("[MCP]: Loading...")
-
         for name, cfg in self._configs.items():
-
             try:
                 if cfg.get("command"):
                     params = StdioServerParameters(
@@ -123,14 +119,15 @@ class MCPClient:
                     tool = MCPTool(name, tool_info, session)
                     mcp_tools.append(tool)
 
-                logger.info(f"[MCP]: Loaded {len(result.tools)} tools from '{name}' server")
+                logger.info(
+                    f"[MCP]: Loaded {len(result.tools)} tools from '{name}' server"
+                )
 
             except Exception as e:
                 logger.error(
                     f"[MCP]: Failed to connect to '{cfg.get('name', '?')}': {e}"
                 )
 
-        logger.info("[MCP]: Loaded")
         return mcp_tools
 
     async def close(self) -> None:

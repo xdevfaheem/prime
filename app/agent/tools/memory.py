@@ -1,7 +1,7 @@
 from typing import Any
 
 from loguru import logger
-from mem0 import AsyncMemoryClient, MemoryClient
+from mem0 import AsyncMemoryClient
 
 from app.agent.tools.base import Tool
 from app.core.config import settings
@@ -82,11 +82,10 @@ class RecallMemoryTool(Tool):
             return "Memory recall failed: {e}"
 
 
-def get_all_memory() -> list[str]:
+async def get_all_memory() -> list[str]:
     """fetch all memories (for injecting into system prompt at startup)."""
     try:
-        client = MemoryClient(settings.MEM0_API_KEY)
-        results = client.get_all(
+        results = await memory_client.get_all(
             filters={"user_id": user_id},
         )
         logger.info("[Memory]: Loaded")

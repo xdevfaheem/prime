@@ -8,8 +8,6 @@ from loguru import logger
 from app.agent.cron import CronService
 from app.agent.heartbeat import Heartbeat
 from app.agent.orchestrator import Agent
-from app.agent.tools.mcp import MCPClient
-from app.core.config import settings
 from app.core.utils import (
     _make_task_guard,
 )
@@ -55,8 +53,6 @@ class AgentPipeline:
         self.heartbeat = Heartbeat(self.transcript_q)
         self.cron = CronService(self.response_q, self.transcript_q)
 
-        self.mcp = MCPClient(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
-
         self.agent_track: AgentAudioTrack | None = None
         self.tasks: list[asyncio.Task] = []
         self.running = False
@@ -64,18 +60,13 @@ class AgentPipeline:
         self.turn_complete: bool = False
 
     async def startup(self):
-        # all things on startup
-
         await self.enhancer.load()
         await self.turn_analyzer.load()
+        await self.agent.context.load()
+        await self.agent.tools.load()
 
-        try:
-            mcp_tools = await self.mcp.connect_load_tools()
-            self.agent.tools.load_external_tools(mcp_tools)
-            logger.info(f"[Pipeline]: {len(mcp_tools)} MCP tool(s) registered.")
-
-        except Exception as e:
-            logger.error(f"MCP init failed: {e}")
+    async def shutdown(self):
+        await self.agent.tools.close()
 
     async def start_session(self, agent_track: AgentAudioTrack):
 
@@ -119,10 +110,6 @@ class AgentPipeline:
         self.agent_track = None
         logger.info("[Pipeline]: Stopped")
 
-    async def shutdown(self):
-        # all things on shutdown
-        await self.mcp.close()
-
     def _drain_queues(self):
         for q in (
             self.raw_audio_in_q,
@@ -155,7 +142,7 @@ class AgentPipeline:
         self.full_user_query = ""
         self.turn_complete = False
 
-    async def on_vad_start(self):
+    async def _on_vad_start(self):
         if self.state == AgentState.IDLE:
             self._transition_state(AgentState.LISTENING)
 
@@ -166,7 +153,7 @@ class AgentPipeline:
             self._reset_turn()
             self._transition_state(AgentState.LISTENING)
 
-    async def on_vad_stop(self):
+    async def _on_vad_stop(self):
         if self.state != AgentState.LISTENING or not self.audio_buf:
             return
 
@@ -214,9 +201,9 @@ class AgentPipeline:
                     f"[VAD]: {'Speech started' if vad_signal else 'Speech ended'}"
                 )
                 if vad_signal:
-                    await self.on_vad_start()
+                    await self._on_vad_start()
                 else:
-                    await self.on_vad_stop()
+                    await self._on_vad_stop()
 
             # accumulate audio while user is speaking, includes intra-turn silence (informative for intonation).
             if self.state == AgentState.LISTENING:
