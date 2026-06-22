@@ -58,7 +58,6 @@ class AgentPipeline:
     async def startup(self):
         await self.enhancer.load()
         await self.turn_analyzer.load()
-        await self.agent.context.load()
         await self.agent.tools.load()
 
     async def shutdown(self):
@@ -70,6 +69,9 @@ class AgentPipeline:
             return
         self.running = True
         self.agent_track = agent_track
+
+        # build system prompt per-session
+        await self.agent.context.load()
 
         logger.info("[Pipeline]: Starting...")
 

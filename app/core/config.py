@@ -65,7 +65,7 @@ class AppSettings(BaseSettings):
     @computed_field()
     @property
     def WORKSPACE_DIR_PATH(self) -> Path:
-        return Path(self.WORKSPACE_DIR)
+        return Path(self.WORKSPACE_DIR).resolve()
 
     @computed_field()
     @property

@@ -25,7 +25,7 @@ class Agent:
         )
 
         # load whole context (sys prompt (identity, agent files, agent skills) + history), memory will be loaded lazily
-        self.context = AgentContext(settings.WORKSPACE_DIR_PATH)
+        self.context = AgentContext()
         self.tools = ToolRegistry()
 
     async def stream(self) -> AsyncGenerator[str | None, None]:

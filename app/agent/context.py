@@ -1,16 +1,14 @@
+import asyncio
 import getpass
-import json
 import platform
 import socket
 import time as _time
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
 from openai.types.chat.chat_completion_message import ChatCompletionMessage
 
-from app.agent.tools.memory import get_all_memory
 from app.core.config import settings
 from app.core.utils import _parse_frontmatter
 
@@ -18,18 +16,21 @@ from app.core.utils import _parse_frontmatter
 class AgentContext:
     """Load session, skills, builds the system prompt, construct message for all roles, injects runtime metadata, etc"""
 
-    def __init__(self, workspace: Path):
-        self.workspace = workspace
-        self.skills_dir = workspace / "skills"
+    def __init__(self):
+        self.workspace = settings.WORKSPACE_DIR_PATH
+        self.skills_dir = self.workspace / "skills"
         self.system_prompt: list[dict[str, str]] = []  # gloabal system instruction
         self.messages: list[dict[str, Any]] = []  # lifetime's converstaion history
 
     async def load(self):
         self.system_prompt = [
-            {"role": "system", "content": await self._build_system_prompt()}
+            {
+                "role": "system",
+                "content": await asyncio.to_thread(self._build_system_prompt),
+            }
         ]
 
-    async def _build_system_prompt(self) -> str:
+    def _build_system_prompt(self) -> str:
 
         parts = []
 
@@ -40,13 +41,6 @@ class AgentContext:
         # agent skills
         if skills := self._load_skills_section():
             parts.append(skills)
-
-        # memories about user
-        if memories := await get_all_memory():
-            mem_block = "# Long-term Memory\n" + "\n".join(
-                f"{i + 1}. {m}" for i, m in enumerate(memories)
-            )
-            parts.append(mem_block)
 
         # sys info
         parts.append(self._get_system_identity())
@@ -66,23 +60,11 @@ class AgentContext:
             assistant_message["content"] = message.content
 
         if message.tool_calls:
-            tool_call_dicts = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.function.name,
-                        "arguments": json.dumps(
-                            tc.function.arguments, ensure_ascii=False
-                        ),
-                    },
-                }
-                for tc in message.tool_calls
-            ]
-            assistant_message["tool_calls"] = tool_call_dicts
+            assistant_message["tool_calls"] = message.tool_calls
 
         if message.reasoning:
             # send details array only if reaasoning string is present, else reasoning_details only have encrypted data...
+            # https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#preserving-reasoning
             assistant_message["reasoning_details"] = message.reasoning_details
 
         self.messages.append(assistant_message)
@@ -92,13 +74,13 @@ class AgentContext:
             {
                 "role": "tool",
                 "tool_call_id": tool_call_id,
-                "name": tool_name,
                 "content": result,
             }
         )
 
     def interrupt(self):
-        self.messages[-1]["content"] += " ... [Interrupted]"
+        if self.messages[-1].get("content"):
+            self.messages[-1]["content"] += " ... [Interrupted]"
         if self.messages[-1].get("tool_calls"):
             del self.messages[-1]["tool_calls"]
 
@@ -123,7 +105,9 @@ Machine Arch: {platform.machine()}
 Python: {platform.python_version()}
 Host: {socket.gethostname()}
 User: {getpass.getuser()}
-Workspace Path: {settings.WORKSPACE_DIR_PATH.resolve()}
+Workspace Path: {settings.WORKSPACE_DIR_PATH}. This is where Bootstrap files, skills, all resides.
+Scratch Path: {settings.WORKSPACE_DIR_PATH}/scratch. Use only for any files you create, generated code, downloads, package installation, 
+drafts, temp scripts, etc,.. your own sratch directory. strictly keep it all only here, don't touch workspace path.
 """
 
     def _load_bootstrap_files(self) -> str:
