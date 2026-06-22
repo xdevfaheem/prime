@@ -1,13 +1,13 @@
 import json
 
-import json_repair
 from loguru import logger
 
 from app.agent.tools.base import Tool
 from app.agent.tools.calculator import CalculatorTool
 from app.agent.tools.mcp import MCPClient
 from app.agent.tools.memory import RecallMemoryTool, StoreMemoryTool
-from app.agent.tools.system import RunCommandTool, SystemInfoTool
+from app.agent.tools.shell import ShellTool
+from app.agent.tools.system import SystemInfoTool
 from app.core.config import settings
 
 NATIVE_TOOLS: list[Tool] = [
@@ -15,7 +15,7 @@ NATIVE_TOOLS: list[Tool] = [
     StoreMemoryTool(),
     RecallMemoryTool(),
     SystemInfoTool(),
-    RunCommandTool(),
+    ShellTool(),
 ]
 
 
@@ -30,13 +30,13 @@ class ToolRegistry:
         # load native tools
         for t in NATIVE_TOOLS:
             self._tools[t.name] = t
-        logger.debug(f"[Tool Registry]: Loaded {len(NATIVE_TOOLS)} native tools")
+        logger.info(f"[Tool Registry]: Loaded {len(NATIVE_TOOLS)} native tools")
 
         # load external tools
         try:
             for t in await self._mcp.connect_load_tools():
                 self._tools[t.name] = t
-            logger.debug(
+            logger.info(
                 f"[Tool Registry]: Loaded {len(self._tools) - len(NATIVE_TOOLS)} external tools"
             )
         except Exception as e:
@@ -46,6 +46,7 @@ class ToolRegistry:
 
     async def close(self):
         await self._mcp.close()
+        await self._tools["run_shell_command"].close()
 
     async def execute(self, name: str, args: str) -> str:
         """Execute a tool by name with given parameters."""
@@ -58,7 +59,7 @@ class ToolRegistry:
             )
 
         try:
-            params = json_repair.loads(args)
+            params = json.loads(args)
         except json.JSONDecodeError as e:
             return (
                 f"Error: Invalid parameters for tool '{name}'. Encountered json.JSONDecodeError: {e}"
@@ -74,7 +75,11 @@ class ToolRegistry:
                     + "; ".join(errors)
                     + self._HINT
                 )
-            return await tool.execute(cast_params)
+            logger.debug(f"[Tool]: {name}({args})")
+            response = await tool.execute(cast_params)
+            logger.debug(f"[Tool]: Result - {response}")
+            return response
+
         except Exception as e:
             return f"Error executing {name}: {str(e)}" + self._HINT
 

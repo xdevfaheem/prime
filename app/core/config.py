@@ -49,7 +49,7 @@ class AppSettings(BaseSettings):
     # enhancement aggressiveness, see docs.ai-coustics.com/guides/speech-enhancement-for-asr
     AUDIO_ENHANCEMENT_LEVEL: float = 0.5
 
-    WORKSPACE_DIR: str = ".prime"
+    WORKSPACE_DIR: str = ".agents"
     LOGS_DIR: str = "logs"
     MODELS_DIR: str = "models"
 

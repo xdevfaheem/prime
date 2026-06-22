@@ -47,6 +47,7 @@ class Agent:
                         messages=self.context.get_messages(),
                         tools=self.tools.get_definitions(),
                         tool_choice="auto",
+                        max_completion_tokens=4096,
                         extra_body={
                             "reasoning": {
                                 "enablede": True,
@@ -86,14 +87,8 @@ class Agent:
                             break
 
                         tool_name = tool.function.name
-                        logger.info(
-                            f"[LLM]: -> {tool_name}({str(tool.function.arguments)[:80]})"
-                        )
                         result = await self.tools.execute(
                             tool_name, tool.function.arguments
-                        )
-                        logger.info(
-                            f"[LLM]: <- Result of the {tool_name}. {str(result)}"
                         )
                         if self.barge_in.is_set():
                             self.context.interrupt()
