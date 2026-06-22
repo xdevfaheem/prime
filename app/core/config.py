@@ -50,8 +50,8 @@ class AppSettings(BaseSettings):
     AUDIO_ENHANCEMENT_LEVEL: float = 0.5
 
     WORKSPACE_DIR: str = ".agents"
-    LOGS_DIR: str = "logs"
-    MODELS_DIR: str = "models"
+    LOGS_DIR: str = ".logs"
+    MODELS_DIR: str = ".models"
 
     @computed_field()
     @property
