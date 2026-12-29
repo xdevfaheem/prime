@@ -30,18 +30,16 @@ class AppSettings(BaseSettings):
 
     TTS_VOICE_ID: str
 
-    SARVAM_API_KEY: str
-    SMALLEST_API_KEY: str
+    GNANI_API_KEY: str
     MEM0_API_KEY: str
-    TAVILY_API_KEY: str
     AIC_API_KEY: str
 
     AGENT_MAX_MESSAGES: int
 
-    # vad params, see docs.ai-coustics.com/guides/voice-activity-detection#vad-parameters
+    # vad params, see docs.ai-coustics.com/guides/voice-activity-detection#vad-parameters (seconds)
     VAD_SENSITIVITY: int = 4
-    VAD_MIN_SPEECH_MS: float = 0.3
-    VAD_SPEECH_HOLD_MS: float = 0.3
+    VAD_MIN_SPEECH_S: float = 0.3
+    VAD_SPEECH_HOLD_S: float = 0.3
 
     # turn detection threshold for smart-turn v3
     TURN_THRESHOLD: float = 0.5

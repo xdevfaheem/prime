@@ -6,13 +6,21 @@ import traceback
 import yaml
 from loguru import logger
 
-from app.core.config import settings
-
 _HAS_WORD = re.compile(r"\w")
-_HARD = re.compile(r"[.!?।…]+\s*$")
-_SOFT = re.compile(r"[,;:\-–—]\s*$")
-_SOFT_MIN = 80
-_MAX_BUF = 200
+_HARD = re.compile(r"[.!?।…]+\s+")
+_SOFT = re.compile(r"[,;:\-–—]\s+")
+_MARKDOWN_RE = re.compile(r"[*_`#~>|]+")
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001f300-\U0001faff"
+    "\U00002600-\U000027bf"
+    "\U0000fe00-\U0000fe0f"
+    "\U0000200d"
+    "]+"
+)
+_HARD_MIN = 20
+_SOFT_MIN = 60
+_MAX_BUF = 160
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
 
@@ -26,41 +34,45 @@ def _parse_frontmatter(text: str) -> dict:
         return {}
 
 
-def _speakable(text: str) -> bool:
-    return bool(_HAS_WORD.search(text))
+def clean_for_tts(text: str) -> str:
+    """Strip markdown formatting and emoji so TTS speaks cleanly."""
+    text = _EMOJI_RE.sub("", text)
+    text = _MARKDOWN_RE.sub("", text)
+    return " ".join(text.split())
 
 
-def _should_yield(buf: str) -> bool:
-    s = buf.rstrip()
-    if _HARD.search(s):
-        return True
-    if len(s) >= _SOFT_MIN and _SOFT.search(s):
-        return True
-    return len(s) >= _MAX_BUF
+def pop_stream_chunk(
+    buf: str, *, final: bool = False, min_hard: int = _HARD_MIN
+) -> tuple[str | None, str]:
+    """Pop the next speakable chunk from a streaming LLM buffer."""
+    if not buf:
+        return None, ""
 
+    if final:
+        cleaned = clean_for_tts(buf)
+        return (cleaned if _HAS_WORD.search(cleaned) else None), ""
 
-def _chunk_response(text: str):
-    """Split completed response into TTS-ready chunks at sentence boundaries."""
-    # Split on sentence-ending punctuation, keeping the delimiter
-    sentences = re.split(r"(?<=[.!?।…])\s+", text.strip())
-    buffer = ""
-    for sentence in sentences:
-        buffer += (" " if buffer else "") + sentence
-        if _should_yield(buffer):
-            yield buffer.strip()
-            buffer = ""
-    if buffer.strip() and _speakable(buffer):
-        yield buffer.strip()
+    cut = next(
+        (
+            m.end()
+            for pattern, min_len in ((_HARD, min_hard), (_SOFT, _SOFT_MIN))
+            for m in pattern.finditer(buf)
+            if m.end() >= min_len
+        ),
+        None,
+    )
+    if cut is None and len(buf) >= _MAX_BUF:
+        sp = buf.rfind(" ", 0, _MAX_BUF)
+        cut = sp + 1 if sp > 0 else _MAX_BUF
 
+    if cut is None:
+        return None, buf
 
-def _find_commit_trigger(transcript: str, commit_words: list[str]) -> str | None:
-    lower = transcript.lower().rstrip()
-    for word in commit_words:
-        if lower.endswith(word):
-            prefix_len = len(lower) - len(word)
-            if prefix_len == 0 or not lower[prefix_len - 1].isalnum():
-                return word
-    return None
+    head = clean_for_tts(buf[:cut])
+    rest = buf[cut:]
+    if not _HAS_WORD.search(head):
+        return None, rest
+    return head, rest
 
 
 def _make_task_guard(name: str):
@@ -75,7 +87,6 @@ def _make_task_guard(name: str):
                     exc.__traceback__,
                 )
             )
-
             logger.error(f"[Pipeline] Task '{name}' crashed\n{tb}")
 
     return _cb
@@ -86,20 +97,3 @@ async def cancel_task(task: asyncio.Task | None):
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
-
-
-def _contains_wake_word(transcript: str) -> bool:
-    matched = (
-        settings.WAKE_WORD in transcript.lower()
-    )  # any(w.lower() in lower for w in settings.WAKE_WORDS)
-    if matched:
-        logger.info(f"[Pipeline]: Wake word detected in {transcript!r}")
-    return matched
-
-
-def _contains_stop_words(transcript: str) -> bool:
-    lower = transcript.lower()
-    matched = any(w.lower() in lower for w in settings.STOP_WORDS)
-    if matched:
-        logger.info(f"[Pipeline]: Stop word detected in {transcript!r}")
-    return matched

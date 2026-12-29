@@ -13,7 +13,7 @@ def setup():
     # console output
     logger.add(
         sys.stdout,
-        level="INFO",
+        level="DEBUG",
         enqueue=True,
         format="<green>{time:DD-MM-YYYY HH:mm:ss}</green> | "
         "<level>{level}</level> | "
@@ -27,5 +27,5 @@ def setup():
         level="DEBUG",
         enqueue=True,
         retention="15 days",
-        format="{time:HH:mm:ss} | {level} | {message}",
+        format="{time:HH:mm:ss.SSS} | {level} | {message}",
     )
