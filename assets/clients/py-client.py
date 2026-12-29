@@ -3,6 +3,7 @@ import fractions
 import queue
 import signal
 
+import av
 import numpy as np
 import sounddevice as sd
 from aiohttp import ClientSession
@@ -22,7 +23,7 @@ FRAME_SAMPLES = SAMPLE_RATE * 20 // 1000  # 960
 
 class AudioIO:
     """Full-duplex sounddevice stream. Mic frames go into mic_q; speaker
-    pulls from an internal SimpleQueue via push()."""
+    pulls from an internal SimpleQueue via push_speaker()."""
 
     def __init__(self, loop: asyncio.AbstractEventLoop):
         self._loop = loop
@@ -55,7 +56,7 @@ class AudioIO:
             logger.warning("[AudioIO] Mic queue overflow, dropping frame")
 
     def push_speaker(self, audio: np.ndarray):
-        """Push a (N,) int16 array. Safe to call from asyncio thread."""
+        """Push an (N,) int16 mono array. Safe to call from asyncio thread."""
         self.speaker_q.put(audio.reshape(-1, 1))
 
     def start(self):
@@ -87,14 +88,6 @@ class MicrophoneTrack(AudioStreamTrack):
         return frame
 
 
-def frame_to_int16(frame: AudioFrame) -> np.ndarray:
-    audio = frame.to_ndarray().mean(axis=1, keepdims=True).astype(np.int16)
-    logger.info(f"{audio.dtype, audio.shape, audio.size}")
-    if frame.format.name in ("fltp", "flt"):
-        return (audio * 32767).clip(-32768, 32767).astype(np.int16)
-    return audio.astype(np.int16)
-
-
 async def run():
     loop = asyncio.get_running_loop()
     pc = RTCPeerConnection()
@@ -108,7 +101,6 @@ async def run():
         logger.info(f"Connection state: {pc.connectionState}")
         if pc.connectionState == "connected":
             audio.start()
-
         elif pc.connectionState in ("failed", "closed"):
             await pc.close()
 
@@ -121,20 +113,19 @@ async def run():
             logger.info("Track ended. Stopping Mic & Speaker...")
             audio.stop()
 
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+        buf = np.empty(0, dtype=np.int16)
+
         try:
             while True:
                 frame = await track.recv()
-                audio_array = frame.to_ndarray()
-                audio_array = (
-                    audio_array.reshape(-1, 2)
-                    .mean(axis=1, keepdims=True)
-                    .astype(np.int16)
-                )
-                audio.push_speaker(audio_array)
-
+                for f in resampler.resample(frame):
+                    buf = np.concatenate((buf, f.to_ndarray().reshape(-1)))
+                    while len(buf) >= FRAME_SAMPLES:
+                        audio.push_speaker(buf[:FRAME_SAMPLES].copy())
+                        buf = buf[FRAME_SAMPLES:]
         except MediaStreamError:
             logger.info("Track recv ended")
-
         except Exception:
             logger.exception("Error in track recv loop")
             raise

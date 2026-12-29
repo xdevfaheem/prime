@@ -377,7 +377,13 @@ function log(msg, type='') {
   const d  = new Date();
   const ts = [d.getHours(), d.getMinutes(), d.getSeconds()]
                .map(n => String(n).padStart(2,'0')).join(':');
-  row.innerHTML = `<span class="log-ts">${ts}</span><span class="log-txt">${msg}</span>`;
+  const tsEl = document.createElement('span');
+  tsEl.className = 'log-ts';
+  tsEl.textContent = ts;
+  const txtEl = document.createElement('span');
+  txtEl.className = 'log-txt';
+  txtEl.textContent = msg;
+  row.append(tsEl, txtEl);
   body.appendChild(row);
   body.scrollTop = body.scrollHeight;
 }
