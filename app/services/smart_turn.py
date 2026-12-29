@@ -1,4 +1,5 @@
 import asyncio
+import os
 
 import numpy as np
 import onnxruntime as ort
@@ -25,10 +26,13 @@ class SmartTurnAnalyzer:
         opts = ort.SessionOptions()
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         opts.inter_op_num_threads = 1
+        opts.intra_op_num_threads = min(2, os.cpu_count() or 1)
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
         self._session = ort.InferenceSession(MODEL_PATH, sess_options=opts)
         self._extractor = WhisperFeatureExtractor(chunk_length=_MAX_SECONDS)
+        # Warm up ONNX Runtime once so turn 1 avoids first-run allocation overhead.
+        self._infer(np.zeros(_SAMPLE_RATE, dtype=np.float32))
 
         logger.info("[SmartTurn]: Loaded")
 

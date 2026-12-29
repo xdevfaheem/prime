@@ -1,11 +1,16 @@
 import asyncio
-import base64
+from collections.abc import AsyncGenerator
 
-from loguru import logger
-from sarvamai import AsyncSarvamAI
-from sarvamai.speech_to_text_streaming.socket_client import (
-    AsyncSpeechToTextStreamingSocketClient,
+from gnani.stt import (
+    PRISMA_V3_MODEL,
+    GnaniSTTStreamClient,
+    StreamClosedError,
+    StreamConnectedEvent,
+    StreamErrorEvent,
+    StreamProcessingEvent,
+    StreamTranscriptEvent,
 )
+from loguru import logger
 
 from app.core.config import settings
 from app.core.utils import cancel_task
@@ -13,46 +18,60 @@ from app.core.utils import cancel_task
 
 class STT:
     def __init__(self, q: asyncio.Queue[bytes]):
-        self.client = AsyncSarvamAI(api_subscription_key=settings.SARVAM_API_KEY)
         self.q = q
 
-    async def _send_audio(self, ws: AsyncSpeechToTextStreamingSocketClient):
-
+    async def _send_audio(self, client: GnaniSTTStreamClient):
         while True:
             chunk = await self.q.get()
-            b64_audio_chunk = base64.b64encode(chunk).decode("utf-8")
             try:
-                await ws.transcribe(
-                    b64_audio_chunk, "audio/wav", settings.PIPELINE_INPUT_SAMPLE_RATE
-                )
-            except Exception:  # catches ConnectionClosedOk on shutdown
-                pass
+                await client.send_audio(chunk)
+            except StreamClosedError:
+                return
+            except Exception as e:
+                logger.warning(f"[STT]: Send error: {e}")
+                return
 
-    async def stream(self):
-        logger.info("[STT]: Connecting...")
+    async def stream(self) -> AsyncGenerator[str, None]:
+        backoff = 1.0
+        while True:
+            sender_task = None
+            logger.info("[STT]: Connecting...")
+            try:
+                async with GnaniSTTStreamClient(
+                    api_key=settings.GNANI_API_KEY,
+                    language_code=settings.SOURCE_LANG,
+                    model=PRISMA_V3_MODEL,
+                    sample_rate=settings.PIPELINE_INPUT_SAMPLE_RATE,
+                    min_silence_ms=150,
+                    min_speech_ms=80,
+                    min_segment_ms=150,
+                    idle_timeout_sec=300,
+                ) as client:
+                    logger.info("[STT]: Connected")
+                    backoff = 1.0
+                    sender_task = asyncio.create_task(self._send_audio(client))
 
-        try:
-            async with self.client.speech_to_text_streaming.connect(
-                model="saaras:v3",
-                mode="codemix",
-                language_code=settings.SOURCE_LANG,
-                vad_signals=False,
-                high_vad_sensitivity=False,
-                flush_signal=True,
-                sample_rate=str(settings.PIPELINE_INPUT_SAMPLE_RATE),
-            ) as sarvam_ws:
-                # TODO: had to implement a keepalive mechanism, to prevent connection from dropping on idle.
+                    async for event in client:
+                        if isinstance(event, StreamConnectedEvent):
+                            logger.info(
+                                f"[STT]: Ready — sample_rate={event.sample_rate}, "
+                                f"chunk_size={event.chunk_size}"
+                            )
+                        elif isinstance(event, StreamProcessingEvent):
+                            logger.debug("[STT]: Processing speech segment...")
+                        elif isinstance(event, StreamTranscriptEvent):
+                            yield event.text
+                        elif isinstance(event, StreamErrorEvent):
+                            logger.error(f"[STT]: Server error: {event.message}")
+                            break
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"[STT]: Connection error: {e}")
+            finally:
+                await cancel_task(sender_task)
+                logger.info("[STT]: Connection closed.")
 
-                logger.info("[STT]: Connected")
-                sender_task = asyncio.create_task(self._send_audio(sarvam_ws))
-
-                async for msg in sarvam_ws:
-                    yield msg
-
-        finally:
-            # stop audio sender task
-            if hasattr(sarvam_ws, "_websocket") and not sarvam_ws._websocket.closed:
-                await sarvam_ws._websocket.close()
-                logger.info("[STT]: Sarvam WebSocket connection closed.")
-
-            await cancel_task(sender_task)
+            logger.info(f"[STT]: Reconnecting in {backoff:.1f}s...")
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 5.0)

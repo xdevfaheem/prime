@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncGenerator
 
 import aic_sdk as aic
 import numpy as np
@@ -7,6 +8,7 @@ from loguru import logger
 from app.core.config import settings
 
 MODEL_DIR = settings.MODELS_DIR_PATH / "aic"
+
 
 class SpeechEnhancer:
     def __init__(self, q: asyncio.Queue[np.ndarray]):
@@ -18,44 +20,45 @@ class SpeechEnhancer:
         model = aic.Model.from_file(model_path)
 
         # Mono microphone → 1 channel
-        processor_config = aic.ProcessorConfig.optimal(
+        audio_config = aic.AudioConfig.optimal(
             model,
             sample_rate=settings.PIPELINE_INPUT_SAMPLE_RATE,
-            num_frames=settings.PIPELINE_INPUT_NUM_FRAMES,
-            num_channels=1,
-            allow_variable_frames=True,
+            block_size=settings.PIPELINE_INPUT_NUM_FRAMES,
+            variable_block_size=True,
         )
 
-        self.processor = aic.ProcessorAsync(model, settings.AIC_API_KEY)
-        await self.processor.initialize_async(processor_config)
+        self.processor = aic.Enhancer(model, settings.AIC_API_KEY)
+        self.processor.initialize(audio_config)
 
-        proc_ctx = self.processor.get_processor_context()
-        proc_ctx.set_parameter(
-            aic.ProcessorParameter.EnhancementLevel,
+        self.processor.get_context().set_parameter(
+            aic.EnhancerParameter.EnhancementLevel,
             settings.AUDIO_ENHANCEMENT_LEVEL,
         )
 
-        self.vad_ctx = self.processor.get_vad_context()
+        self.vad_ctx = self.processor.get_energy_vad_context()
         self.vad_ctx.set_parameter(
             aic.VadParameter.Sensitivity, settings.VAD_SENSITIVITY
         )
         self.vad_ctx.set_parameter(
-            aic.VadParameter.SpeechHoldDuration, settings.VAD_SPEECH_HOLD_MS
+            aic.VadParameter.SpeechHoldDuration, settings.VAD_SPEECH_HOLD_S
         )
         self.vad_ctx.set_parameter(
-            aic.VadParameter.MinimumSpeechDuration, settings.VAD_MIN_SPEECH_MS
+            aic.VadParameter.MinimumSpeechDuration, settings.VAD_MIN_SPEECH_S
         )
-        logger.info("[Enhancer]: Loaded")
+        logger.info(f"[Enhancer]: Loaded ({model.get_id()})")
 
-    async def enhance(self, samples: np.ndarray) -> tuple[np.ndarray, bool]:
+    async def enhance(self, samples: np.ndarray) -> tuple[np.ndarray, bool] | None:
         try:
-            enhanced_samples = await self.processor.process_async(samples)
+            block = np.asarray(samples, dtype=np.float32).reshape(-1)
+            enhanced_samples = await asyncio.to_thread(self.processor.process, block)
             return enhanced_samples, self.vad_ctx.is_speech_detected()
-
         except Exception as e:
             logger.error(f"[Enhancer]: process() error: {e}")
+            return None
 
-    async def stream(self) -> tuple[np.ndarray, bool]:
+    async def stream(self) -> AsyncGenerator[tuple[np.ndarray, bool], None]:
         while True:
             chunk = await self.q.get()
-            yield await self.enhance(chunk)
+            result = await self.enhance(chunk)
+            if result is not None:
+                yield result
