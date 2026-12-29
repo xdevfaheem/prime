@@ -4,7 +4,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from loguru import logger
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -14,9 +14,9 @@ from app.agent.tools.base import Tool
 
 
 class MCPTool(Tool):
-    """Wraps a single MCP server as a native Tool."""
+    """Wraps a single MCP server tool as a native Tool."""
 
-    def __init__(self, server_name: str, tool_info: Any, session: Any):
+    def __init__(self, server_name: str, tool_info: Any, session: ClientSession):
         self._server_name = server_name
         self._tool_info = tool_info
         self._session = session
@@ -33,7 +33,7 @@ class MCPTool(Tool):
 
     @property
     def parameters(self) -> dict[str, Any]:
-        schema = self._tool_info.inputSchema
+        schema = self._tool_info.input_schema
         return (
             schema
             if isinstance(schema, dict)
@@ -61,7 +61,7 @@ class MCPTool(Tool):
 
 
 class MCPClient:
-    """Connects to MCP servers (stdio/sse/http) and exposes their tools.
+    """Connects to MCP servers (stdio/http) and exposes their tools.
     Sessions are kept alive for the process lifetime via AsyncExitStack.
     """
 
@@ -89,16 +89,13 @@ class MCPClient:
                 elif cfg.get("url"):
                     if headers := cfg.get("headers"):
                         client = await self._stack.enter_async_context(
-                            httpx.AsyncClient(
-                                headers=headers,
-                                follow_redirects=True,
-                            )
+                            httpx2.AsyncClient(headers=headers)
                         )
-                        read, write, _ = await self._stack.enter_async_context(
+                        read, write = await self._stack.enter_async_context(
                             streamable_http_client(cfg["url"], http_client=client)
                         )
                     else:
-                        read, write, _ = await self._stack.enter_async_context(
+                        read, write = await self._stack.enter_async_context(
                             streamable_http_client(cfg["url"])
                         )
 
@@ -116,17 +113,14 @@ class MCPClient:
                 result = await asyncio.wait_for(session.list_tools(), timeout=10)
 
                 for tool_info in result.tools:
-                    tool = MCPTool(name, tool_info, session)
-                    mcp_tools.append(tool)
+                    mcp_tools.append(MCPTool(name, tool_info, session))
 
                 logger.info(
                     f"[MCP]: Loaded {len(result.tools)} tools from '{name}' server"
                 )
 
             except Exception as e:
-                logger.error(
-                    f"[MCP]: Failed to connect to '{cfg.get('name', '?')}': {e}"
-                )
+                logger.error(f"[MCP]: Failed to connect to '{name}': {e}")
 
         return mcp_tools
 

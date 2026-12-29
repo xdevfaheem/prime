@@ -87,13 +87,25 @@ class ShellTool(Tool):
                             break
                         line = raw.decode(errors="replace").rstrip("\n")
                         if line.startswith(marker):
-                            exit_code = int(line.split(":")[-1])
+                            raw_code = line.rsplit(":", 1)[-1]
+                            exit_code = int(raw_code) if raw_code.isdigit() else None
                             break
                         lines.append(line)
             except TimeoutError:
                 # interrupt the running command without killing the shell/session state
                 self._proc.send_signal(signal.SIGINT)
                 lines.append(f"[Command timed out after {timeout}s, sent SIGINT]")
+                try:
+                    async with asyncio.timeout(2):
+                        while raw := await self._proc.stdout.readline():
+                            line = raw.decode(errors="replace").rstrip("\n")
+                            if line.startswith(marker):
+                                break
+                except TimeoutError:
+                    self._proc.kill()
+                    await self._proc.wait()
+                    self._proc = None
+                    lines.append("[Shell killed after failing to stop; will respawn]")
 
             return "\n".join(lines), exit_code
 

@@ -6,8 +6,14 @@ from mem0 import AsyncMemoryClient
 from app.agent.tools.base import Tool
 from app.core.config import settings
 
-user_id = settings.USER_ID
-memory_client = AsyncMemoryClient(settings.MEM0_API_KEY)
+_memory_client: AsyncMemoryClient | None = None
+
+
+def _get_client() -> AsyncMemoryClient:
+    global _memory_client
+    if _memory_client is None:
+        _memory_client = AsyncMemoryClient(settings.MEM0_API_KEY)
+    return _memory_client
 
 
 class StoreMemoryTool(Tool):
@@ -31,7 +37,7 @@ class StoreMemoryTool(Tool):
     async def execute(self, params: dict[str, Any]):
         content = params["content"]
         try:
-            await memory_client.add(content, user_id=user_id)
+            await _get_client().add(content, user_id=settings.USER_ID)
             logger.debug(f"[Memory]: Stored → {content[:80]}")
             return "Memory stored successfully."
         except Exception as e:
@@ -68,28 +74,14 @@ class RecallMemoryTool(Tool):
         limit = params.get("limit") or 5
 
         try:
-            results = await memory_client.search(
-                query, filters={"user_id": user_id}, limit=limit
+            results = await _get_client().search(
+                query, filters={"user_id": settings.USER_ID}, limit=limit
             )
             memories = [r["memory"] for r in (results.get("results") or [])]
             if not memories:
                 return "Could not recall anything. Results: None"
             logger.debug(f"[Memory]: Recalled {len(memories)} entries for '{query}'")
             return "\n".join(f"- {m}" for m in memories)
-
         except Exception as e:
             logger.warning(f"[Memory]: recall failed: {e}")
-            return "Memory recall failed: {e}"
-
-
-async def get_all_memory() -> list[str]:
-    """fetch all memories (for injecting into system prompt at startup)."""
-    try:
-        results = await memory_client.get_all(
-            filters={"user_id": user_id},
-        )
-        logger.info("[Memory]: Loaded")
-        return [r["memory"] for r in (results.get("results") or [])]
-    except Exception as e:
-        logger.warning(f"[Memory]: get_all failed: {e}")
-        return []
+            return f"Memory recall failed: {e}"

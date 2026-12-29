@@ -47,10 +47,13 @@ def _safe_eval(node: ast.AST) -> float:
             return val
         raise ValueError(f"Not a number: {node.id}")
     if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_OPS:
-        return _SAFE_OPS[type(node.op)](_safe_eval(node.left), _safe_eval(node.right))
+        left, right = _safe_eval(node.left), _safe_eval(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > 1000:
+            raise ValueError(f"Exponent too large: {right}")
+        return _SAFE_OPS[type(node.op)](left, right)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_OPS:
         return _SAFE_OPS[type(node.op)](_safe_eval(node.operand))
-    if isinstance(node, ast.Call):
+    if isinstance(node, ast.Call) and not node.keywords:
         fn = node.func.id if isinstance(node.func, ast.Name) else None
         if fn in _SAFE_FUNCS and callable(_SAFE_FUNCS[fn]):
             args = [_safe_eval(a) for a in node.args]

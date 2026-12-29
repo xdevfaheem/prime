@@ -10,34 +10,32 @@ from app.agent.tools.shell import ShellTool
 from app.agent.tools.system import SystemInfoTool
 from app.core.config import settings
 
-NATIVE_TOOLS: list[Tool] = [
-    CalculatorTool(),
-    StoreMemoryTool(),
-    RecallMemoryTool(),
-    SystemInfoTool(),
-    ShellTool(),
-]
-
-
 class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, Tool] = {}
+        self._definitions: list[dict] = []
         self._HINT = "\n\n[Analyze the error above and try a different approach.]"
         self._mcp = MCPClient(settings.WORKSPACE_DIR_PATH / "mcp_servers.json")
 
     async def load(self):
-
         # load native tools
-        for t in NATIVE_TOOLS:
+        native_tools: list[Tool] = [
+            CalculatorTool(),
+            StoreMemoryTool(),
+            RecallMemoryTool(),
+            SystemInfoTool(),
+            ShellTool(),
+        ]
+        for t in native_tools:
             self._tools[t.name] = t
-        logger.info(f"[Tool Registry]: Loaded {len(NATIVE_TOOLS)} native tools")
+        logger.info(f"[Tool Registry]: Loaded {len(native_tools)} native tools")
 
         # load external tools
         try:
             for t in await self._mcp.connect_load_tools():
                 self._tools[t.name] = t
             logger.info(
-                f"[Tool Registry]: Loaded {len(self._tools) - len(NATIVE_TOOLS)} external tools"
+                f"[Tool Registry]: Loaded {len(self._tools) - len(native_tools)} external tools"
             )
         except Exception as e:
             logger.error(f"[Tool Registry]: MCP init failed: {e}")
@@ -46,7 +44,8 @@ class ToolRegistry:
 
     async def close(self):
         await self._mcp.close()
-        await self._tools["run_shell_command"].close()
+        if shell := self._tools.get("run_shell_command"):
+            await shell.close()
 
     async def execute(self, name: str, args: str) -> str:
         """Execute a tool by name with given parameters."""
