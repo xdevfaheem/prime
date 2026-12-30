@@ -34,6 +34,74 @@ The pipeline is comprised of a set of async loops, each owning a bounded queue. 
 
 ---
 
+## Metrics
+
+Every turn emits a single structured `[Metrics]` line in `.logs/` (with millisecond timestamps):
+
+```
+[Metrics] turn=2 | eou=1385ms | commit=271ms smart_turn=270ms llm_ttft=817ms llm_chunk=944ms tts_ttfb=169ms | p50=1559ms p95=1716ms
+```
+
+Measured stages per turn: `smart_turn` (ONNX inference), `commit` (VAD end → turn committed), `llm_ttft` (first token), `llm_chunk` (commit → first speakable clause), `tts_ttfb` (first text → first PCM), and `eou` (VAD end → first audio queued) with rolling session `p50` / `p95`.
+
+### Benchmarks (4-Core CPU, Live WebRTC Sessions)
+
+All numbers are measured directly from `.logs/` after `n` chat turns
+> before streaming + reasoning off, the initial LLM call alone took **~9 s**.
+
+| Metric | Before (`n=4`) | After (`n=18`) | Change | Best |
+|---|---:|---:|---:|---:|
+| **EOU → first audio** (`eou`) | `3294 ms` p50 / `6389 ms` p95 | **`1727 ms` p50 / `2492 ms` p95** | **−48% p50 / −61% p95** | **`1232 ms`** |
+| **VAD end → commit** (`commit`) | `758 ms` p50 / `1207 ms` p95 | **`368 ms` p50 / `527 ms` p95** | **−51% p50 / −56% p95** | **`283 ms`** |
+| **STT tail past turn-detection** | — | **`3 ms` p50** | hidden | **`1 ms`** |
+| **SmartTurn ONNX** (`smart_turn`) | `314 ms` p50 | **`303 ms` p50** | −3% | **`281 ms`** |
+| **TTS TTFB** (`timbre-v3.0`, persistent WS) | `594 ms` p50 / `1407 ms` p95 | **`127 ms` p50 / `565 ms` p95** | **−79% p50 / −60% p95** | **`104 ms`** |
+| **LLM TTFT** (`llm_ttft`) | `1788 ms` p50 / `4372 ms` p95 | **`947 ms` p50 / `1714 ms` p95** | **−47% p50 / −61% p95** | **`765 ms`** |
+
+*Pipeline optimizations alone drove the drop from `3.29 s → 1.76 s` p50 on the same free-tier LLM (`n=15` chat turns), later i switched to `deepseek-v4.1-flash-1214` with `provider.sort="latency"` but that mainly tightened `p95` tail latency.*
+
+**Highlights:**
+- **−61% tail EOU latency (`p95`)** and **−48% median (`p50`)**: `6389 → 2492 ms` p95, `3294 → 1727 ms` p50 (best **`1232 ms`**, down from ~9 s pre-streaming)
+- **−79% median TTS TTFB**: `594 → 127 ms` p50 (best **`104 ms`**) via persistent WebSocket reuse and background barge-in re-warming (after fixing gnani's undocumented double `type: "complete"` response frame).
+- **−51% median commit latency**: `758 → 368 ms` p50 with only **`3 ms` median STT wait** past turn-detection (`min_silence_ms=150`, background SmartTurn with `intra_op_num_threads=2` + load warmup).
+
+---
+
+## Current Stack
+
+| Layer | Technology |
+|---|---|
+| Transport | WebRTC — `aiortc` + `av` |
+| Speech enhancement + VAD | ai-coustics `quail-vf-2.3-s-16khz` (`aic-sdk` v4) |
+| STT | Gnani `prisma-v3.0` (`gnani-vachana`) |
+| End-of-turn detection | `pipecat-ai/smart-turn-v3.2` (ONNX Runtime) |
+| LLM | `openai` AsyncOpenAI (OpenRouter compatible, streaming) |
+| TTS | Gnani `timbre-v3.0` (`websockets`, persistent) |
+| Memory | `mem0ai` (`store_memory` / `recall_memory` tools) |
+| External tools | MCP v2 (`mcp` + `httpx2`) |
+| Server | FastAPI + uvicorn |
+
+---
+
+## Running
+
+```bash
+uv sync
+uv run uvicorn app.server:app --host 0.0.0.0 --port 8000
+```
+
+Optional Python client dependencies:
+
+```bash
+uv sync --group client
+```
+
+Once it's up and running, open up [web client](http://127.0.0.1:8000/), or run the [python client](.assets/clients/py-client.py) via,
+```
+uv run python assets/clients/py-client.py
+```
+---
+
 ## Voice Pipeline in Detail
 
 ### Enhancement + VAD
@@ -119,68 +187,3 @@ The track also exposes a `playback_done` event, which the pipeline waits on afte
 - Apparently, this is also how commercial AI pins and smart wearables are architected. The device captures and plays audio; the intelligence is a network call. The meaningful difference here is that the server is mine, the compute, the data, and the pipeline are all mine.
 
 - WebRTC gives free NAT traversal via Google's STUN servers (hehe), so Prime is reachable from outside my local network.
-
----
-
-## Metrics
-
-Every turn emits a single structured `[Metrics]` line in `.logs/` (with millisecond timestamps):
-
-```
-[Metrics] turn=2 | eou=1385ms | commit=271ms smart_turn=270ms llm_ttft=817ms llm_chunk=944ms tts_ttfb=169ms | p50=1559ms p95=1716ms
-```
-
-Measured stages per turn: `smart_turn` (ONNX inference), `commit` (VAD end → turn committed), `llm_ttft` (first token), `llm_chunk` (commit → first speakable clause), `tts_ttfb` (first text → first PCM), and `eou` (VAD end → first audio queued) with rolling session `p50` / `p95`.
-
-### Benchmarks (4-Core CPU, Live WebRTC Sessions)
-
-All numbers are measured directly from `.logs/` after `n` chat turns
-> before streaming + reasoning off, the initial LLM call alone took **~9 s**.
-
-| Metric | Before (`n=4`) | After (`n=18`) | Change | Best |
-|---|---:|---:|---:|---:|
-| **EOU → first audio** (`eou`) | `3294 ms` p50 / `6389 ms` p95 | **`1727 ms` p50 / `2492 ms` p95** | **−48% p50 / −61% p95** | **`1232 ms`** |
-| **VAD end → commit** (`commit`) | `758 ms` p50 / `1207 ms` p95 | **`368 ms` p50 / `527 ms` p95** | **−51% p50 / −56% p95** | **`283 ms`** |
-| **STT tail past turn-detection** | — | **`3 ms` p50** | hidden | **`1 ms`** |
-| **SmartTurn ONNX** (`smart_turn`) | `314 ms` p50 | **`303 ms` p50** | −3% | **`281 ms`** |
-| **TTS TTFB** (`timbre-v3.0`, persistent WS) | `594 ms` p50 / `1407 ms` p95 | **`127 ms` p50 / `565 ms` p95** | **−79% p50 / −60% p95** | **`104 ms`** |
-| **LLM TTFT** (`llm_ttft`) | `1788 ms` p50 / `4372 ms` p95 | **`947 ms` p50 / `1714 ms` p95** | **−47% p50 / −61% p95** | **`765 ms`** |
-
-*Pipeline optimizations alone drove the drop from `3.29 s → 1.76 s` p50 on the same free-tier LLM (`n=15` chat turns), later i switched to `deepseek-v4.1-flash-1214` with `provider.sort="latency"` but that mainly tightened `p95` tail latency.*
-
-**Highlights:**
-- **−61% tail EOU latency (`p95`)** and **−48% median (`p50`)**: `6389 → 2492 ms` p95, `3294 → 1727 ms` p50 (best **`1232 ms`**, down from ~9 s pre-streaming)
-- **−79% median TTS TTFB**: `594 → 127 ms` p50 (best **`104 ms`**) via persistent WebSocket reuse and background barge-in re-warming (after fixing gnani's undocumented double `type: "complete"` response frame).
-- **−51% median commit latency**: `758 → 368 ms` p50 with only **`3 ms` median STT wait** past turn-detection (`min_silence_ms=150`, background SmartTurn with `intra_op_num_threads=2` + load warmup).
-
----
-
-## Current Stack
-
-| Layer | Technology |
-|---|---|
-| Transport | WebRTC — `aiortc` + `av` |
-| Speech enhancement + VAD | ai-coustics `quail-vf-2.3-s-16khz` (`aic-sdk` v4) |
-| STT | Gnani `prisma-v3.0` (`gnani-vachana`) |
-| End-of-turn detection | `pipecat-ai/smart-turn-v3.2` (ONNX Runtime) |
-| LLM | `openai` AsyncOpenAI (OpenRouter compatible, streaming) |
-| TTS | Gnani `timbre-v3.0` (`websockets`, persistent) |
-| Memory | `mem0ai` (`store_memory` / `recall_memory` tools) |
-| External tools | MCP v2 (`mcp` + `httpx2`) |
-| Server | FastAPI + uvicorn |
-
----
-
-## Running
-
-```bash
-uv sync
-uv run uvicorn app.server:app --host 0.0.0.0 --port 8000
-```
-
-Optional Python client dependencies:
-
-```bash
-uv sync --group client
-uv run python assets/clients/py-client.py
-```
